@@ -6,7 +6,8 @@ firmware once; choose what the panel shows from Home Assistant.
 ![Panel page](docs/images/page.png)
 
 Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
-**BTC standing base** (SHT30 temperature and humidity).
+**BTC standing base** (SHT30 temperature and humidity). Experimental:
+**M5Stack Core2** with touch (see [Touch boards](#touch-boards-experimental-untested-on-hardware)).
 
 > Status: v1.0. Protocol v1 is stable.
 
@@ -15,6 +16,8 @@ Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
 - **Firmware** (ESPHome package): draws pages it receives and reports button presses.
 - **Integration** (`esp_panel`): decides what each page shows, follows entity
   state changes, and handles the buttons.
+- **Instant paging:** with up to 12 pages, HA keeps every page on the panel,
+  so A/C switch pages immediately, even when Home Assistant is slow.
 
 | Button | Click | Hold |
 |---|---|---|
@@ -43,10 +46,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v1.0.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v1.0.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v1.1.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v1.1.0
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v1.0.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v1.1.0
 
 api:
   encryption:
@@ -157,6 +160,30 @@ GPIO21/22). The Core warms the base, so set `btc_temp_offset` (for example
 `"-3.0"`) after checking against a reference thermometer. The older DHT12
 revision is not supported.
 
+## Touch boards (experimental, untested on hardware)
+
+The **M5Stack Core2** (v1.0 with AXP192 and v1.1 with AXP2101) has a board
+file, but nobody has run it on a real Core2 yet. It compiles; expect rough edges.
+
+```yaml
+packages:
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@main
+  touch: github://ryanneufeld/esp-panel/esphome/addons/touch.yaml@main
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-core2.yaml@main
+```
+
+- The three circles under the screen, and the footer hint strip just above
+  them, act as buttons A / B / C (click, hold and repeat work as on the Basic).
+- Tap a row to toggle its entity (lights, switches, fans, covers, input
+  booleans and the other domains B can toggle). Other rows, and holding a row,
+  do nothing for now.
+- The board file powers the display and sets the backlight by writing the
+  AXP192/AXP2101 registers directly, following M5Stack's M5GFX library. If the
+  screen stays dark, check the log for `PMIC:` and please open an issue.
+
+[`esphome/dev-device-core2.yaml`](esphome/dev-device-core2.yaml) is a local
+example. Event details: [`docs/protocol.md`](docs/protocol.md#touch-boards-experimental).
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -182,7 +209,11 @@ uv venv -p 3.14 .venv-ha && uv pip install -p .venv-ha pytest-homeassistant-cust
 .venv-ha/bin/pytest                                   # integration tests
 .venv/bin/esphome compile tests/firmware/host-test.yaml   # firmware on the host (needs SDL2)
 .venv/bin/python tests/firmware/run_host_test.py      # protocol tests + screenshots
+.venv/bin/esphome compile esphome/dev-device-core2.yaml   # Core2 build check
 ```
+
+The host build includes the touch add-on; `sim_touch(x, y, pressed)` drives the
+same code path as a real touchscreen.
 
 ## License
 

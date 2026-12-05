@@ -5,6 +5,8 @@ Checks the v1 protocol end to end without hardware:
   - `set_page` rendering (BMP snapshots for visual review)
   - `show_message` overlay and timeout
   - button click / hold / repeat / release events
+  - touch (addons/touch.yaml, via `sim_touch`): row taps -> TOUCH events with
+    rows[].id, footer zones -> A/B/C events
 
 Usage:
   esphome compile tests/firmware/host-test.yaml
@@ -67,6 +69,21 @@ PAGE_NOTICE = {
 }
 
 
+PAGE_TOUCH = {
+    "v": 1,
+    "title": "Touch",
+    "index": 0,
+    "count": 2,
+    "rows": [
+        {"id": "light.garage", "label": "Garage", "value": "On", "color": "warn", "level": 60, "icon": "bulb"},
+        {"id": "switch.fan", "label": "Fan", "value": "Off", "color": "ok", "icon": "fan"},
+        {"label": "No id", "value": "1"},
+    ],
+    "hints": {"a": "<", "b": "Toggle", "c": ">"},
+    "notice": None,
+}
+
+
 class Failure(Exception):
     pass
 
@@ -123,7 +140,11 @@ async def run(out: Path) -> int:
             failures.append(msg)
 
     # ready ---------------------------------------------------------------
-    await asyncio.sleep(1.5)
+    # ready comes 1 s after connect, then every 10 s until a page arrives.
+    for _ in range(120):
+        if any(e.get("type") == "ready" for e in events):
+            break
+        await asyncio.sleep(0.1)
     check(
         {"v": "1", "panel": PANEL, "type": "ready", "cache": "12", "index": ""} in events,
         f"ready event after connect (got {events})",
@@ -209,6 +230,65 @@ async def run(out: Path) -> int:
     await call("set_page", payload=json.dumps({**PAGE_FULL, "future_field": None}))
     got = await press("C", 0.15)
     check(got == ["click"], f"no cache -> C click goes to HA (got {got})")
+
+    # touch ---------------------------------------------------------------
+    # Layout without a notice: title 0-35, row i centred at 56 + 28 i (band
+    # 42 + 28 i .. 70 + 28 i), footer strip from y 216, zones below y 240.
+    async def touch(x: int, y: int, seconds: float) -> list[dict[str, str]]:
+        events.clear()
+        await call("sim_touch", x=x, y=y, pressed=True)
+        await asyncio.sleep(seconds)
+        await call("sim_touch", x=x, y=y, pressed=False)
+        await asyncio.sleep(0.4)
+        return [e for e in events if e.get("button")]
+
+    def short(evs: list[dict[str, str]]) -> list[tuple[str, str, str | None]]:
+        return [(e["button"], e["action"], e.get("row")) for e in evs]
+
+    await call("set_page", payload=json.dumps(PAGE_TOUCH))
+    await snap("07-page-touch")
+
+    got = await touch(160, 56, 0.15)
+    check(
+        got == [{"v": "1", "panel": PANEL, "button": "TOUCH", "action": "click",
+                 "row": "light.garage", "x": "160", "y": "56"}],
+        f"tap row 0 -> TOUCH click with row id and x/y (got {got})",
+    )
+    got = short(await touch(20, 95, 0.15))
+    check(got == [("TOUCH", "click", "switch.fan")], f"tap row 1 near its lower edge (got {got})")
+    got = short(await touch(300, 112, 0.15))
+    check(got == [("TOUCH", "click", "2")], f"row without id -> row index (got {got})")
+    got = short(await touch(160, 56, 0.9))
+    check(got == [("TOUCH", "hold", "light.garage")], f"hold row 0 -> one TOUCH hold (got {got})")
+    got = short(await touch(160, 56, 0.45))
+    check(got == [], f"row 450 ms press -> nothing (got {got})")
+    got = short(await touch(160, 10, 0.15))
+    check(got == [], f"tap title bar -> nothing (got {got})")
+    got = short(await touch(160, 180, 0.15))
+    check(got == [], f"tap below the last row -> nothing (got {got})")
+
+    for x, y, btn in ((40, 260, "A"), (160, 250, "B"), (300, 279, "C"), (20, 225, "A"), (310, 230, "C")):
+        got = short(await touch(x, y, 0.15))
+        check(got == [(btn, "click", None)], f"tap zone ({x},{y}) -> {btn} click (got {got})")
+    got = short(await touch(300, 260, 1.25))
+    check(
+        got == [("C", "hold", None), ("C", "repeat", None), ("C", "repeat", None), ("C", "release", None)],
+        f"hold zone C 1.25 s -> hold, repeat x2, release (got {got})",
+    )
+
+    # With a notice, rows move down: row 0 centred at 70 (band 57..83), banner 36..55.
+    await call("set_page", payload=json.dumps({**PAGE_TOUCH, "notice": "Unavailable"}))
+    got = short(await touch(160, 60, 0.15))
+    check(got == [("TOUCH", "click", "light.garage")], f"notice page: row 0 moved down (got {got})")
+    got = short(await touch(160, 45, 0.15))
+    check(got == [], f"notice page: tap banner -> nothing (got {got})")
+
+    # Message overlay: rows ignored, zones still work.
+    await call("show_message", title="Hi", body="Overlay", seconds=3)
+    got = short(await touch(160, 60, 0.15))
+    check(got == [], f"overlay: row tap ignored (got {got})")
+    got = short(await touch(160, 260, 0.15))
+    check(got == [("B", "click", None)], f"overlay: zone B still clicks (got {got})")
 
     await cli.disconnect()
     print(f"\nSnapshots in {out}")

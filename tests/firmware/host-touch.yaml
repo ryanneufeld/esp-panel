@@ -1,0 +1,18 @@
+# Test package: simulated touchscreen for the host build. `sim_touch` feeds the
+# same `touch_input` script a real touch board (boards/m5stack-core2.yaml) uses,
+# so row taps and footer zones go through the production code path.
+# Coordinates are screen pixels; y >= 240 is the zone strip below a Core2 screen.
+
+api:
+  actions:
+    - action: sim_touch
+      variables:
+        x: int
+        y: int
+        pressed: bool
+      then:
+        - script.execute:
+            id: touch_input
+            x: !lambda return x;
+            y: !lambda return y;
+            pressed: !lambda return pressed;

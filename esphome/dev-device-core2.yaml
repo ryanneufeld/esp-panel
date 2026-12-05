@@ -1,0 +1,23 @@
+# Local development / CI config for the M5Stack Core2 (experimental): same as
+# dev-device.yaml, but with the touch add-on and the Core2 board file.
+substitutions:
+  name: esp-panel-core2-dev
+  friendly_name: ESP Panel Core2 Dev
+
+packages:
+  esp_panel: !include esp_panel.yaml
+  touch: !include addons/touch.yaml
+  board: !include boards/m5stack-core2.yaml
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password

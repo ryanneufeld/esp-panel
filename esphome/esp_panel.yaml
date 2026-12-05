@@ -6,6 +6,8 @@
 # Device -> HA:  event esphome.esp_panel
 #                  {v: "1", panel: <name>, type: "ready"}
 #                  {v: "1", panel: <name>, button: A|B|C, action: click|hold|repeat|release}
+#                  {v: "1", panel: <name>, button: TOUCH, action: click|hold, row, x, y}
+#                    (touch boards only, see addons/touch.yaml)
 #
 # The board package must provide: display `disp`, binary sensors `btn_a`, `btn_b`,
 # `btn_c` and light `backlight`. This file never references pins.
@@ -51,7 +53,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: esp_panel.esp_panel
-    version: "1.0.0"
+    version: "1.1.0"
 
 logger:
 
@@ -146,6 +148,9 @@ globals:
   # Level per row, -1 = none
   - id: pg_levels
     type: std::vector<int>
+  # rows[].id per row ("" = none). Sent back in TOUCH events (addons/touch.yaml).
+  - id: pg_row_ids
+    type: std::vector<std::string>
   - id: msg_active
     type: bool
     initial_value: "false"
@@ -242,8 +247,10 @@ script:
             id(pg_hints)[2] = hints["c"] | "";
             auto &rows = id(pg_rows);
             auto &levels = id(pg_levels);
+            auto &row_ids = id(pg_row_ids);  // optional rows[].id, used by addons/touch.yaml
             rows.clear();
             levels.clear();
+            row_ids.clear();
             JsonArray rows_in = root["rows"];
             for (JsonObject r : rows_in) {
               if (rows.size() >= ${ep_max_rows}) break;
@@ -255,6 +262,7 @@ script:
                 std::string(r["icon"] | ""),
               });
               levels.push_back(r["level"].is<int>() ? std::clamp<int>(r["level"].as<int>(), 0, 100) : -1);
+              row_ids.push_back(std::string(r["id"] | ""));
             }
             return true;
           });
