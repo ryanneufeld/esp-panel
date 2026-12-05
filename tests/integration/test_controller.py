@@ -57,7 +57,8 @@ async def test_pushes_on_setup_and_ready(hass: HomeAssistant, fake_panel: FakePa
     assert page["title"] == "Garage"
     assert (page["index"], page["count"]) == (0, 3)
     assert page["rows"][0] == {
-        "label": "Garage light", "value": "On", "color": "warn", "level": 50, "icon": "bulb"
+        "label": "Garage light", "value": "On", "color": "warn", "level": 50, "icon": "bulb",
+        "id": "light.garage",
     }
     assert page["rows"][1]["label"] == "Door"
     assert page["rows"][1]["value"] == "Closed"  # HA translation for door/off

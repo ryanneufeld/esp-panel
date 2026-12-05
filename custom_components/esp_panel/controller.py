@@ -24,6 +24,7 @@ from .const import (
     DOMAIN,
     EVENT_PANEL,
     PUSH_DEBOUNCE,
+    TOGGLEABLE_DOMAINS,
 )
 from .esphome_link import ESPHOME_DOMAIN, EsphomeLink
 from .model import PageConfig
@@ -166,6 +167,11 @@ class PanelController:
             self.hass.async_create_task(self.async_push(), eager_start=True)
             return
         button, action = data.get("button"), data.get("action")
+        if button == "TOUCH" and action:
+            self.hass.async_create_task(
+                self.async_handle_touch(str(action), str(data.get("row", ""))), eager_start=True
+            )
+            return
         if button and action:
             self.hass.async_create_task(
                 self.async_handle_button(str(button), str(action)), eager_start=True
@@ -185,6 +191,32 @@ class PanelController:
             return
         if action in ("hold", "repeat") and button in ("A", "C"):
             await self._async_dim(-self._step if button == "A" else self._step)
+
+    async def async_handle_touch(self, action: str, row: str) -> None:
+        """Touch on a page row (touch boards only, see docs/protocol.md).
+
+        click: toggle the row's entity if its domain is toggleable. Anything else
+        (hold, other domains, unknown rows) is ignored for now.
+        """
+        entity_id = self._touch_entity(row)
+        if action != "click" or entity_id is None:
+            _LOGGER.debug("Ignoring touch %s on row %r", action, row)
+            return
+        if entity_id.split(".", 1)[0] not in TOGGLEABLE_DOMAINS:
+            _LOGGER.debug("Touched %s is not toggleable", entity_id)
+            return
+        await self.hass.services.async_call(
+            "homeassistant", "toggle", {"entity_id": entity_id}, blocking=False
+        )
+
+    def _touch_entity(self, row: str) -> str | None:
+        """Entity for a TOUCH row id: an entity on one of this panel's pages, or a
+        row index on the current page (devices send the index for rows without an id)."""
+        if any(row in page.entity_ids for page in self.pages):
+            return row
+        if row.isdigit() and int(row) < len(self.page.entity_ids):
+            return self.page.entity_ids[int(row)]
+        return None
 
     async def _async_toggle(self) -> None:
         target = self.page.resolved_ok_target()
@@ -292,6 +324,7 @@ class PanelController:
                 icon=row.icon,
                 translate=translate,
                 precision=self._precision(row.entity_id),
+                row_id=row.entity_id,
             )
             for row in page.rows
         ]

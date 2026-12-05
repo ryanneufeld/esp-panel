@@ -95,7 +95,7 @@ Other actions:
 | Field | Values |
 |---|---|
 | `panel` | The ESPHome node name, from substitution `${name}`. The integration uses it to match the config entry |
-| `button` | `A`, `B` or `C`. Future: `TOUCH` with `x`/`y` |
+| `button` | `A`, `B` or `C`. On touch boards (experimental) also `TOUCH` with `row` (the row's `rows[].id`), `x`, `y`; see docs/protocol.md |
 | `action` | `click` (press under 400 ms), `hold` (fires once at 500 ms), `repeat` (every 300 ms while held after `hold`), `release` (after a hold) |
 | `type` | `ready`, sent instead of `button` on API connect or boot. HA responds with `set_page` |
 
@@ -280,7 +280,7 @@ wifi: { ssid: !secret wifi_ssid, password: !secret wifi_password }
 ## 9. Open questions
 - Should the page index live on the device for instant feedback while HA lags? v1 says no: keep the device thin and measure latency.
 - Support YAML-mode dashboards?
-- Per-row tap targets once touch boards (Core2) are added: add `rows[].id`, and add `TOUCH` events carrying the row id.
+- Per-row tap targets once touch boards (Core2) are added: add `rows[].id`, and add `TOUCH` events carrying the row id. Done (experimental): see docs/protocol.md, "Touch boards".
 - Could openHASP or other existing projects be reused instead? Check before M2.
 
 ---

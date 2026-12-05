@@ -18,7 +18,7 @@ become underscores (`garage-panel` → `esphome.garage_panel_set_page`).
   "index": 0,
   "count": 3,
   "rows": [
-    { "label": "Lights", "value": "On",     "color": "warn", "level": 60, "icon": "bulb" },
+    { "id": "light.garage", "label": "Lights", "value": "On", "color": "warn", "level": 60, "icon": "bulb" },
     { "label": "Door",   "value": "Closed", "color": "ok", "icon": "door" },
     { "label": "Temp",   "value": "4.5",    "unit": "°C", "icon": "temp" }
   ],
@@ -33,6 +33,7 @@ become underscores (`garage-panel` → `esphome.garage_panel_set_page`).
 | `title` | string | ≤ 24 chars (HA truncates; device clips) |
 | `index`, `count` | int | Title bar shows `index+1/count` when `count > 1` |
 | `rows[]` | array | Up to 6 on 320×240 (`ep_max_rows`). Extra rows are dropped |
+| `rows[].id` | string? | Optional. Sent back as `row` in `TOUCH` events. The integration uses the row's entity_id. Rows without one are reported by index (`"0"`…) |
 | `rows[].label` | string | Required. Clipped to 14 chars |
 | `rows[].value` | string | Pre-formatted by HA. Clipped to 10 chars |
 | `rows[].unit` | string? | Appended after the value (no space for `%` and `°…`) |
@@ -59,6 +60,7 @@ ESPHome event data values are always strings; the integration casts them.
 ```json
 { "v": "1", "panel": "garage-panel", "type": "ready" }
 { "v": "1", "panel": "garage-panel", "button": "A", "action": "click" }
+{ "v": "1", "panel": "garage-panel", "button": "TOUCH", "action": "click", "row": "light.garage", "x": "160", "y": "56" }
 ```
 
 | Field | Values |
@@ -66,10 +68,28 @@ ESPHome event data values are always strings; the integration casts them.
 | `v` | `"1"` |
 | `panel` | ESPHome node name (`${name}` substitution) |
 | `type` | `ready`: sent 1 s after an API client connects, then every 10 s (`ep_ready_retry`) until a valid `set_page` arrives. HA answers with `set_page` |
-| `button` | `A`, `B`, `C`. Reserved: `TOUCH` with `x`/`y` |
-| `action` | `click`: press shorter than 400 ms, sent on release. `hold`: once, 500 ms after press. `repeat`: every 300 ms while still held after `hold`. `release`: on release after a `hold` |
+| `button` | `A`, `B`, `C`, or `TOUCH` (touch boards, see below) |
+| `action` | `click`: press shorter than 400 ms, sent on release. `hold`: once, 500 ms after press. `repeat`: every 300 ms while still held after `hold`. `release`: on release after a `hold`. `TOUCH` only uses `click` and `hold` |
+| `row` | `TOUCH` only: the touched row's `rows[].id`, or its index if it has no id |
+| `x`, `y` | `TOUCH` only: press position in screen pixels (0,0 = top left) |
 
 A press between 400 and 500 ms produces no event. A hold never produces a `click`.
+
+### Touch boards (experimental)
+
+Boards with a touchscreen (`boards/m5stack-core2.yaml` plus `addons/touch.yaml`)
+map each touch to one target, chosen on press and kept until release:
+
+| Where | Result |
+|---|---|
+| A page row | `TOUCH` event with that row's `row`, `x`, `y`: `click` (released within 400 ms) or `hold` (once, at 500 ms). No `repeat` or `release` |
+| Footer strip (y ≥ 216, under the hint labels) or the touch zones below the screen (Core2: y 240–279) | Button `A`, `B` or `C` by thirds of the width. Same `click`/`hold`/`repeat`/`release` events as physical buttons |
+| Title bar, notice banner, empty space below the last row | Nothing |
+| Anything except the footer while `show_message` is up, or before the first page | Nothing |
+
+The integration toggles the touched row's entity on `click` if its domain is
+toggleable (the same list B uses) and ignores everything else, including `hold`.
+It only acts on entities that are on one of the panel's pages.
 
 The ESPHome config entry in HA must have **"Allow the device to perform Home
 Assistant actions"** enabled, otherwise HA drops these events.

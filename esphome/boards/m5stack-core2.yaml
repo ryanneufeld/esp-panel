@@ -1,0 +1,225 @@
+# ESP Panel — board file for the M5Stack Core2 (v1.0 with AXP192, v1.1 with AXP2101).
+# EXPERIMENTAL: written from vendor sources and ESPHome docs, not tested on hardware.
+#
+# Supplies the hardware only: display `disp`, touchscreen, backlight light and the
+# "buttons" `btn_a` / `btn_b` / `btn_c`. The Core2 has no physical A/B/C buttons;
+# the three printed circles below the screen are part of the touch panel. Every
+# touch goes to the `touch_input` script from addons/touch.yaml, which presses
+# btn_a/b/c for the zones below the screen (and the on-screen footer strip), so
+# the core's click/hold/repeat/release logic is the same as on the Basic.
+#
+# Device file packages, in this order:
+#   esp_panel: esp_panel.yaml
+#   touch:     addons/touch.yaml
+#   board:     boards/m5stack-core2.yaml
+#
+# Power: the LCD supply, LCD/touch reset and backlight all hang off the PMIC at
+# I2C 0x34 (AXP192 on Core2 v1.0, AXP2101 on v1.1). ESPHome has no AXP component,
+# and the community ones are Arduino-only and per-revision, so this file drives
+# the PMIC directly over I2C: it reads the chip ID (reg 0x03: 0x03 = AXP192,
+# 0x4A = AXP2101) and replays the power-on sequence M5Stack's own M5GFX library
+# uses for the Core2 (src/board_detect/m5/pmic_ops.hpp, power192 / power2101 and
+# the Light_M5StackCore2* classes in src/M5GFX.cpp).
+
+esp32:
+  board: m5stack-core2
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+# 8 MB PSRAM; the M5CORE2 display model needs it for its frame buffer.
+psram:
+
+esphome:
+  on_boot:
+    # Power up: after the I2C bus (priority 1000), before the display and
+    # touchscreen (600).
+    - priority: 800
+      then:
+      - lambda: |-
+          auto *bus = id(i2c_bus);
+          const uint8_t addr = 0x34;
+          auto rd = [&](uint8_t reg) -> int {
+            uint8_t v;
+            return bus->write_readv(addr, &reg, 1, &v, 1) == i2c::ERROR_OK ? v : -1;
+          };
+          auto wr = [&](uint8_t reg, uint8_t v) {
+            const uint8_t buf[2] = {reg, v};
+            bus->write_readv(addr, buf, 2, nullptr, 0);
+          };
+          // (old & ~mask) | (value & mask), as M5GFX's i2c_masked8
+          auto upd = [&](uint8_t reg, uint8_t value, uint8_t mask) {
+            const int old = rd(reg);
+            if (old >= 0) wr(reg, (old & ~mask) | (value & mask));
+          };
+
+          const int chip = rd(0x03);
+          if (chip == 0x03) {
+            id(core2_pmic) = 1;
+            ESP_LOGI("core2", "PMIC: AXP192 (Core2 v1.0)");
+            upd(0x95, 0x84, 0x8D);  // GPIO4 (LCD/touch reset) as NMOS output
+            upd(0x28, 0xF0, 0xF0);  // LDO2 (LCD logic) 3.3 V
+            upd(0x12, 0x04, 0x04);  // LDO2 on
+            upd(0x92, 0x00, 0x07);  // GPIO1 (green LED) as NMOS output
+            upd(0x94, 0x02, 0x02);  // GPIO1 high = LED off
+            upd(0x96, 0x00, 0x02);  // reset low
+            delay(10);
+            upd(0x96, 0x02, 0x02);  // reset released
+          } else if (chip == 0x4A) {
+            id(core2_pmic) = 2;
+            ESP_LOGI("core2", "PMIC: AXP2101 (Core2 v1.1)");
+            upd(0x23, 0x00, 0x1F);  // as M5GFX power2101
+            upd(0x90, 0x08, 0x08);  // ALDO4 (LCD power) on
+            upd(0x80, 0x05, 0x05);  // DCDC1 + DCDC3 on
+            wr(0x82, 0x12);         // DCDC1 3.3 V
+            wr(0x84, 0x6A);         // DCDC3
+            upd(0x90, 0x00, 0x02);  // ALDO2 off = LCD/touch reset low
+            delay(10);
+            upd(0x90, 0x02, 0x02);  // ALDO2 on = reset released
+          } else {
+            ESP_LOGE("core2", "No AXP192/AXP2101 at 0x34 (chip id %d); display stays dark", chip);
+          }
+          delay(20);
+      - script.execute: core2_backlight
+    # Publish the zones' idle state, so the first touch is a real OFF -> ON
+    # transition (GPIO buttons do this by themselves).
+    - priority: -100
+      then:
+        - lambda: |-
+            id(btn_a).publish_state(false);
+            id(btn_b).publish_state(false);
+            id(btn_c).publish_state(false);
+
+globals:
+  # 0 = unknown, 1 = AXP192, 2 = AXP2101
+  - id: core2_pmic
+    type: int
+    initial_value: "0"
+  # Last backlight level written by the light (0..1)
+  - id: core2_bl
+    type: float
+    initial_value: "1.0"
+
+script:
+  # Backlight: AXP192 DCDC3 (reg 0x12 bit 1, voltage reg 0x27) or AXP2101 BLDO1
+  # (reg 0x90 bit 4, voltage reg 0x96). Values as M5GFX's Light_M5StackCore2*.
+  - id: core2_backlight
+    mode: queued
+    max_runs: 5
+    then:
+      - lambda: |-
+          auto *bus = id(i2c_bus);
+          const uint8_t addr = 0x34;
+          auto rd = [&](uint8_t reg) -> int {
+            uint8_t v;
+            return bus->write_readv(addr, &reg, 1, &v, 1) == i2c::ERROR_OK ? v : -1;
+          };
+          auto wr = [&](uint8_t reg, uint8_t v) {
+            const uint8_t buf[2] = {reg, v};
+            bus->write_readv(addr, buf, 2, nullptr, 0);
+          };
+          auto upd = [&](uint8_t reg, uint8_t value, uint8_t mask) {
+            const int old = rd(reg);
+            if (old >= 0) wr(reg, (old & ~mask) | (value & mask));
+          };
+          const int b = std::clamp<int>(lroundf(id(core2_bl) * 255.0f), 0, 255);
+          if (id(core2_pmic) == 1) {
+            if (b > 0) {
+              upd(0x27, (b >> 3) + 72, 0x7F);  // 2.5 V .. 3.3 V
+              upd(0x12, 0x02, 0x02);
+            } else {
+              upd(0x12, 0x00, 0x02);
+            }
+          } else if (id(core2_pmic) == 2) {
+            if (b > 0) {
+              wr(0x96, (b + 641) >> 5);  // 2.5 V .. 3.3 V
+              upd(0x90, 0x10, 0x10);
+            } else {
+              upd(0x90, 0x00, 0x10);
+            }
+          }
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO38
+
+# Internal I2C bus: PMIC 0x34, touch FT6336U 0x38, IMU 0x68, RTC 0x51.
+i2c:
+  id: i2c_bus
+  sda: GPIO21
+  scl: GPIO22
+  frequency: 400kHz
+
+# Built-in ESPHome model: CS 5, DC 15, colours inverted, 18-bit pixels, needs
+# PSRAM. Reset comes from the PMIC (on_boot above), not a GPIO.
+display:
+  - platform: mipi_spi
+    id: disp
+    model: M5CORE2
+    update_interval: never
+
+# FT6336U. Raw coordinates are screen pixels; y 240..279 is the strip with the
+# three printed circles below the screen, which display-scaled coordinates would
+# clamp to 239. So the raw values go to touch_input.
+touchscreen:
+  - platform: ft63x6
+    id: touch
+    display: disp
+    i2c_id: i2c_bus
+    interrupt_pin: GPIO39
+    on_touch:
+      - script.execute:
+          id: touch_input
+          x: !lambda return touch.x_raw;
+          y: !lambda return touch.y_raw;
+          pressed: true
+    on_release:
+      - script.execute:
+          id: touch_input
+          x: 0
+          y: 0
+          pressed: false
+
+# Backlight exposed to HA as a dimmable light, driven through the PMIC.
+output:
+  - platform: template
+    id: backlight_out
+    type: float
+    write_action:
+      - lambda: id(core2_bl) = state;
+      - script.execute: core2_backlight
+
+light:
+  - platform: monochromatic
+    output: backlight_out
+    name: Backlight
+    id: backlight
+    restore_mode: ALWAYS_ON
+
+# Touch zones below the screen, pressed by addons/touch.yaml.
+binary_sensor:
+  - platform: template
+    id: btn_a
+    name: Button A
+  - platform: template
+    id: btn_b
+    name: Button B
+  - platform: template
+    id: btn_c
+    name: Button C
+
+substitutions:
+  # Same 320x240 layout as the Basic.
+  ep_width: "320"
+  ep_title_h: "36"
+  ep_row_y0: "56"
+  ep_row_h: "28"
+  ep_max_rows: "6"
+  ep_footer_y: "230"
+  ep_hint_a_x: "68"
+  ep_hint_b_x: "160"
+  ep_hint_c_x: "252"
+  ep_bar_x: "182"
+  ep_bar_w: "70"
+  ep_notice_h: "20"

@@ -140,14 +140,21 @@ def render_row(
     icon: str | None = None,
     translate: Translator | None = None,
     precision: int | None = None,
+    row_id: str | None = None,
 ) -> dict[str, Any]:
-    """Build one protocol row. A missing state renders as a muted placeholder."""
+    """Build one protocol row. A missing state renders as a muted placeholder.
+
+    `row_id` becomes `rows[].id`, which touch boards send back in TOUCH events.
+    """
     if state is None:
-        return {
+        row = {
             "label": truncate(label or entity_id, MAX_LABEL_LEN),
             "value": NO_VALUE,
             "color": "muted",
         }
+        if row_id:
+            row["id"] = row_id
+        return row
     name = label or state.attributes.get("friendly_name") or state.entity_id
     row: dict[str, Any] = {
         "label": truncate(name, MAX_LABEL_LEN),
@@ -163,6 +170,8 @@ def render_row(
     glyph = icon if icon in ICONS else state_icon(state)
     if glyph and glyph != "none":
         row["icon"] = glyph
+    if row_id:
+        row["id"] = row_id
     return row
 
 

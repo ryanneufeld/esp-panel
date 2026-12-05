@@ -40,6 +40,7 @@ jobs:
           printf 'api_key: "%s"\nwifi_ssid: "ci"\nwifi_password: "ci-password"\n' \
             "$(openssl rand -base64 32)" > esphome/secrets.yaml
       - run: .venv/bin/esphome config esphome/dev-device.yaml
+      - run: .venv/bin/esphome config esphome/dev-device-core2.yaml
       - run: .venv/bin/esphome compile tests/firmware/host-test.yaml
       - run: .venv/bin/python tests/firmware/run_host_test.py
       - uses: actions/upload-artifact@v4

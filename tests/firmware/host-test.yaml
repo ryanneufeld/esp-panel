@@ -4,4 +4,6 @@ substitutions:
 
 packages:
   esp_panel: !include ../../esphome/esp_panel.yaml
+  touch: !include ../../esphome/addons/touch.yaml
   board: !include host-board.yaml
+  touch_sim: !include host-touch.yaml
