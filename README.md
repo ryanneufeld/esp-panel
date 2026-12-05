@@ -8,8 +8,8 @@ firmware once; choose what the panel shows from Home Assistant.
 Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
 **BTC standing base** (SHT30 temperature and humidity).
 
-> Status: early (v0.2). Firmware and protocol are done; the integration has a
-> simple page editor. A full page editor and Lovelace dashboard pages are coming.
+> Status: early (v0.3). Firmware, protocol and the page editor are done.
+> Building pages from a Lovelace dashboard is coming next.
 
 ## How it works
 
@@ -35,10 +35,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v0.2.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v0.2.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v0.3.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v0.3.0
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v0.2.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v0.3.0
 
 api:
   encryption:
@@ -73,8 +73,15 @@ and restart.
 ### 3. Add the panel
 
 **Settings → Devices & services → Add integration → ESP Panel**, pick the
-ESPHome device, then open **Configure** to choose up to three pages of up to six
-entities each.
+ESPHome device, then open **Configure** to edit pages:
+
+- **Add a page**: a title and up to six entities.
+- **Edit a page**: rename it, add rows, reorder or delete pages, and choose what
+  B toggles and what holding A/C dims (defaults: first toggleable row, first light).
+- **Edit a row**: change the entity, set a short label, pick an icon, reorder or delete it.
+- **Button settings**: brightness step and whether holding keeps dimming.
+
+Choose **Save** to apply; the panel updates immediately.
 
 ## BTC standing base
 

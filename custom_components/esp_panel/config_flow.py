@@ -16,26 +16,14 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
-    CONF_BRIGHTNESS_STEP,
     CONF_DEVICE_ID,
-    CONF_ENTITY,
     CONF_NODE_NAME,
-    CONF_PAGES,
-    CONF_REPEAT,
-    CONF_ROWS,
     CONF_SOURCE,
-    CONF_TITLE,
-    DEFAULT_BRIGHTNESS_STEP,
-    DEFAULT_REPEAT,
     DOMAIN,
-    MAX_ROWS,
     SOURCE_MANUAL,
 )
 from .esphome_link import ESPHOME_DOMAIN, EsphomeLink, async_get_link
-
-# The simple M2 editor offers this many pages. M3 replaces it with a full editor.
-SIMPLE_PAGES = 3
-
+from .options_flow import EspPanelOptionsFlow
 
 class EspPanelConfigFlow(ConfigFlow, domain=DOMAIN):
     """Add a panel: pick an ESPHome device running the ESP Panel package."""
@@ -107,65 +95,3 @@ class EspPanelConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         return EspPanelOptionsFlow()
-
-
-class EspPanelOptionsFlow(OptionsFlow):
-    """Simple page editor: up to three pages of entities, plus button options."""
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            pages = []
-            for i in range(1, SIMPLE_PAGES + 1):
-                entities = user_input.get(f"page_{i}_entities") or []
-                if not entities:
-                    continue
-                if len(entities) > MAX_ROWS:
-                    errors[f"page_{i}_entities"] = "too_many_rows"
-                    continue
-                pages.append(
-                    {
-                        CONF_TITLE: user_input.get(f"page_{i}_title") or f"Page {len(pages) + 1}",
-                        CONF_ROWS: [{CONF_ENTITY: e} for e in entities],
-                    }
-                )
-            if not errors:
-                return self.async_create_entry(
-                    data={
-                        **self.config_entry.options,
-                        CONF_PAGES: pages,
-                        CONF_BRIGHTNESS_STEP: int(user_input[CONF_BRIGHTNESS_STEP]),
-                        CONF_REPEAT: user_input[CONF_REPEAT],
-                    }
-                )
-
-        options = self.config_entry.options
-        current = options.get(CONF_PAGES) or []
-        fields: dict[Any, Any] = {}
-        for i in range(1, SIMPLE_PAGES + 1):
-            page = current[i - 1] if i <= len(current) else {}
-            fields[
-                vol.Optional(f"page_{i}_title", description={"suggested_value": page.get(CONF_TITLE)})
-            ] = selector.TextSelector()
-            fields[
-                vol.Optional(
-                    f"page_{i}_entities",
-                    description={
-                        "suggested_value": [r[CONF_ENTITY] for r in page.get(CONF_ROWS, [])]
-                    },
-                )
-            ] = selector.EntitySelector(selector.EntitySelectorConfig(multiple=True))
-        fields[
-            vol.Required(
-                CONF_BRIGHTNESS_STEP,
-                default=options.get(CONF_BRIGHTNESS_STEP, DEFAULT_BRIGHTNESS_STEP),
-            )
-        ] = selector.NumberSelector(
-            selector.NumberSelectorConfig(min=1, max=50, step=1, mode=selector.NumberSelectorMode.SLIDER, unit_of_measurement="%")
-        )
-        fields[
-            vol.Required(CONF_REPEAT, default=options.get(CONF_REPEAT, DEFAULT_REPEAT))
-        ] = selector.BooleanSelector()
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields), errors=errors)

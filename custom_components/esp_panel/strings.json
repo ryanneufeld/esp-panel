@@ -26,21 +26,113 @@
     "step": {
       "init": {
         "title": "Panel pages",
-        "description": "Pick up to six entities per page. Empty pages are skipped. B toggles the first toggleable entity on the page; holding A or C dims the first light.",
+        "description": "{unsaved}\n\n{pages}\n\nChanges apply when you choose **Save**. Closing this dialog discards them.",
+        "menu_options": {
+          "add_page": "Add a page",
+          "select_page": "Edit a page",
+          "settings": "Button settings",
+          "save": "Save"
+        }
+      },
+      "settings": {
+        "title": "Button settings",
         "data": {
-          "page_1_title": "Page 1 title",
-          "page_1_entities": "Page 1 entities (up to 6)",
-          "page_2_title": "Page 2 title",
-          "page_2_entities": "Page 2 entities (up to 6)",
-          "page_3_title": "Page 3 title",
-          "page_3_entities": "Page 3 entities (up to 6)",
           "brightness_step": "Brightness step per hold/repeat",
           "repeat": "Keep dimming while the button is held"
+        }
+      },
+      "add_page": {
+        "title": "Add a page",
+        "description": "Pick up to 6 entities. You can add, reorder and rename rows later.",
+        "data": {
+          "title": "Title",
+          "entities": "Entities"
+        }
+      },
+      "select_page": {
+        "title": "Edit a page",
+        "data": {
+          "page": "Page"
+        }
+      },
+      "page": {
+        "title": "Page",
+        "description": "{summary}",
+        "menu_options": {
+          "edit_page": "Title and button targets",
+          "add_rows": "Add rows",
+          "select_row": "Edit a row",
+          "move_page_up": "Move page up",
+          "move_page_down": "Move page down",
+          "delete_page": "Delete page",
+          "init": "Back to all pages"
+        }
+      },
+      "edit_page": {
+        "title": "Title and button targets",
+        "description": "Leave a target empty to use the default: B toggles the first toggleable row, holding A/C dims the B target if it is a light, otherwise the first light.",
+        "data": {
+          "title": "Title",
+          "ok_target": "B button toggles",
+          "hold_target": "Hold A/C dims"
+        }
+      },
+      "delete_page": {
+        "title": "Delete page",
+        "description": "Delete the page **{title}**?",
+        "data": {
+          "confirm": "Yes, delete it"
+        }
+      },
+      "add_rows": {
+        "title": "Add rows",
+        "description": "Room for {room} more rows on this page.",
+        "data": {
+          "entities": "Entities"
+        }
+      },
+      "select_row": {
+        "title": "Edit a row",
+        "data": {
+          "row": "Row"
+        }
+      },
+      "row": {
+        "title": "Row",
+        "description": "**{row}**, row {position}",
+        "menu_options": {
+          "edit_row": "Entity, label and icon",
+          "move_row_up": "Move row up",
+          "move_row_down": "Move row down",
+          "delete_row": "Delete row",
+          "page": "Back to page"
+        }
+      },
+      "edit_row": {
+        "title": "Row",
+        "description": "The label defaults to the entity's name; the panel shows up to 14 characters.",
+        "data": {
+          "entity": "Entity",
+          "label": "Label",
+          "icon": "Icon"
         }
       }
     },
     "error": {
-      "too_many_rows": "A page can show at most 6 entities."
+      "too_many_rows": "A page can show at most 6 rows."
+    }
+  },
+  "selector": {
+    "icon": {
+      "options": {
+        "auto": "Automatic",
+        "bulb": "Bulb",
+        "door": "Door",
+        "lock": "Lock",
+        "temp": "Thermometer",
+        "fan": "Fan",
+        "none": "No icon"
+      }
     }
   }
 }

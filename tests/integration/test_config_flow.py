@@ -64,36 +64,3 @@ async def test_duplicate_aborts(hass: HomeAssistant, fake_panel: FakePanel) -> N
     result = await _start(hass, fake_panel)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-
-
-async def test_options_simple_pages(hass: HomeAssistant, fake_panel: FakePanel) -> None:
-    entry = await setup_panel(hass, fake_panel)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-
-    too_many = [f"light.l{i}" for i in range(7)]
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"page_1_entities": too_many, "brightness_step": 10, "repeat": True},
-    )
-    assert result["errors"] == {"page_1_entities": "too_many_rows"}
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            "page_1_title": "Garage",
-            "page_1_entities": ["light.garage", "cover.door"],
-            "page_3_entities": ["sensor.temp"],
-            "brightness_step": 20,
-            "repeat": False,
-        },
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {
-        "pages": [
-            {"title": "Garage", "rows": [{"entity": "light.garage"}, {"entity": "cover.door"}]},
-            {"title": "Page 2", "rows": [{"entity": "sensor.temp"}]},
-        ],
-        "brightness_step": 20,
-        "repeat": False,
-    }
