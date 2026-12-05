@@ -1,0 +1,468 @@
+# ESP Panel — core package (board-agnostic). Protocol v1, see docs/protocol.md.
+#
+# HA -> device:  api action  set_page(payload)            (esphome.<node>_set_page)
+#                api action  show_message(title, body, seconds)
+#                api action  set_backlight(level)          (0-100)
+# Device -> HA:  event esphome.esp_panel
+#                  {v: "1", panel: <name>, type: "ready"}
+#                  {v: "1", panel: <name>, button: A|B|C, action: click|hold|repeat|release}
+#
+# The board package must provide: display `disp`, binary sensors `btn_a`, `btn_b`,
+# `btn_c` and light `backlight`. This file never references pins.
+#
+# List this package BEFORE the board package so board substitutions override
+# the layout defaults below.
+
+substitutions:
+  # Layout (320x240 defaults; boards may override)
+  ep_width: "320"
+  ep_title_h: "36"
+  ep_row_y0: "56"
+  ep_row_h: "28"
+  ep_max_rows: "6"
+  ep_footer_y: "230"
+  ep_hint_a_x: "68"
+  ep_hint_b_x: "160"
+  ep_hint_c_x: "252"
+  ep_bar_x: "182"
+  ep_bar_w: "70"
+  ep_notice_h: "20"
+  # Palette, as "r, g, b"
+  ep_color_ok: "80, 220, 120"
+  ep_color_warn: "255, 200, 0"
+  ep_color_alert: "255, 80, 80"
+  ep_color_muted: "128, 128, 128"
+  ep_color_text: "255, 255, 255"
+  ep_color_label: "170, 170, 170"
+  ep_color_hint: "110, 110, 110"
+  ep_color_title_bg: "30, 60, 120"
+  ep_color_notice_bg: "120, 70, 0"
+  # Button timing
+  ep_click_max: "400ms"
+  ep_hold_delay: "500ms"
+  ep_repeat_interval: "300ms"
+  # How often to resend "ready" while connected but no page has arrived yet
+  ep_ready_retry: "10s"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  project:
+    name: esp_panel.esp_panel
+    version: "0.2.0"
+
+logger:
+
+json:
+
+api:
+  actions:
+    - action: set_page
+      variables:
+        payload: string
+      then:
+        - lambda: |-
+            if (payload.size() > 2048)
+              ESP_LOGW("esp_panel", "set_page payload is %u bytes (limit 2048)", (unsigned) payload.size());
+            bool ok = json::parse_json(payload, [](JsonObject root) -> bool {
+              if (root["v"].as<int>() != 1) {
+                ESP_LOGW("esp_panel", "set_page: unsupported protocol version");
+                return false;
+              }
+              id(pg_title) = root["title"] | "";
+              id(pg_index) = root["index"] | 0;
+              id(pg_count) = root["count"] | 0;
+              id(pg_notice) = root["notice"] | "";
+              JsonObject hints = root["hints"];
+              id(pg_hints)[0] = hints["a"] | "";
+              id(pg_hints)[1] = hints["b"] | "";
+              id(pg_hints)[2] = hints["c"] | "";
+              auto &rows = id(pg_rows);
+              auto &levels = id(pg_levels);
+              rows.clear();
+              levels.clear();
+              JsonArray rows_in = root["rows"];
+              for (JsonObject r : rows_in) {
+                if (rows.size() >= ${ep_max_rows}) break;
+                rows.push_back({
+                  std::string(r["label"] | ""),
+                  std::string(r["value"] | ""),
+                  std::string(r["unit"] | ""),
+                  std::string(r["color"] | ""),
+                  std::string(r["icon"] | ""),
+                });
+                levels.push_back(r["level"].is<int>() ? std::clamp<int>(r["level"].as<int>(), 0, 100) : -1);
+              }
+              return true;
+            });
+            if (ok) {
+              id(has_page) = true;
+              id(ready_acked) = true;
+              ESP_LOGD("esp_panel", "page %d/%d '%s' (%u rows)", id(pg_index) + 1, id(pg_count),
+                       id(pg_title).c_str(), (unsigned) id(pg_rows).size());
+            } else {
+              ESP_LOGW("esp_panel", "set_page: could not parse payload");
+            }
+        - component.update: disp
+
+    - action: show_message
+      variables:
+        title: string
+        body: string
+        seconds: int
+      then:
+        - lambda: |-
+            id(msg_title) = title;
+            id(msg_body) = body;
+            id(msg_active) = true;
+            id(msg_seconds) = seconds > 0 ? seconds : 5;
+        - script.execute: message_timeout
+        - component.update: disp
+
+    - action: set_backlight
+      variables:
+        level: int
+      then:
+        - if:
+            condition:
+              lambda: return level <= 0;
+            then:
+              - light.turn_off: backlight
+            else:
+              - light.turn_on:
+                  id: backlight
+                  brightness: !lambda return std::clamp<int>(level, 1, 100) / 100.0f;
+
+  on_client_connected:
+    - lambda: id(ready_acked) = false;
+    - script.execute: send_ready
+    - component.update: disp
+  on_client_disconnected:
+    - component.update: disp
+
+globals:
+  - id: has_page
+    type: bool
+    initial_value: "false"
+  - id: ready_acked
+    type: bool
+    initial_value: "false"
+  - id: pg_title
+    type: std::string
+  - id: pg_index
+    type: int
+    initial_value: "0"
+  - id: pg_count
+    type: int
+    initial_value: "0"
+  - id: pg_notice
+    type: std::string
+  - id: pg_hints
+    type: std::array<std::string, 3>
+  # Each row: label, value, unit, color, icon
+  - id: pg_rows
+    type: std::vector<std::array<std::string, 5>>
+  # Level per row, -1 = none
+  - id: pg_levels
+    type: std::vector<int>
+  - id: msg_active
+    type: bool
+    initial_value: "false"
+  - id: msg_title
+    type: std::string
+  - id: msg_body
+    type: std::string
+  - id: msg_seconds
+    type: int
+    initial_value: "5"
+  # Bit 0 = A, 1 = B, 2 = C: set once a hold has fired, so release follows
+  - id: held_mask
+    type: int
+    initial_value: "0"
+
+script:
+  # HA subscribes to device events shortly after the API connects, so wait a
+  # moment before announcing ourselves. `interval` below retries until a page arrives.
+  - id: send_ready
+    mode: restart
+    then:
+      - delay: 1s
+      - homeassistant.event:
+          event: esphome.esp_panel
+          data:
+            v: "1"
+            panel: ${name}
+            type: ready
+
+  - id: message_timeout
+    mode: restart
+    then:
+      - delay: !lambda return id(msg_seconds) * 1000;
+      - lambda: id(msg_active) = false;
+      - component.update: disp
+
+  - id: hold_a
+    mode: restart
+    parameters: { btn: string }
+    then: &hold_body
+      - delay: ${ep_hold_delay}
+      - if:
+          condition:
+            lambda: &is_pressed |-
+              return btn == "A" ? id(btn_a).state : btn == "B" ? id(btn_b).state : id(btn_c).state;
+          then:
+            - lambda: |-
+                id(held_mask) |= btn == "A" ? 1 : btn == "B" ? 2 : 4;
+            - script.execute: { id: fire_button, button: !lambda return btn;, action: hold }
+            - while:
+                condition:
+                  lambda: *is_pressed
+                then:
+                  - delay: ${ep_repeat_interval}
+                  - if:
+                      condition:
+                        lambda: *is_pressed
+                      then:
+                        - script.execute: { id: fire_button, button: !lambda return btn;, action: repeat }
+  - id: hold_b
+    mode: restart
+    parameters: { btn: string }
+    then: *hold_body
+  - id: hold_c
+    mode: restart
+    parameters: { btn: string }
+    then: *hold_body
+
+  - id: fire_button
+    mode: queued
+    max_runs: 10
+    parameters:
+      button: string
+      action: string
+    then:
+      - homeassistant.event:
+          event: esphome.esp_panel
+          data:
+            v: "1"
+            panel: ${name}
+            button: !lambda return button;
+            action: !lambda return action;
+
+  - id: on_button_release
+    mode: queued
+    max_runs: 10
+    parameters: { btn: string }
+    then:
+      - lambda: |-
+          int bit = btn == "A" ? 1 : btn == "B" ? 2 : 4;
+          if (btn == "A") id(hold_a).stop();
+          else if (btn == "B") id(hold_b).stop();
+          else id(hold_c).stop();
+          if (id(held_mask) & bit) {
+            id(held_mask) &= ~bit;
+            id(fire_button).execute(btn, std::string("release"));
+          }
+
+binary_sensor:
+  - id: !extend btn_a
+    on_click:
+      max_length: ${ep_click_max}
+      then:
+        - script.execute: { id: fire_button, button: "A", action: click }
+    on_press:
+      - script.execute: { id: hold_a, btn: "A" }
+    on_release:
+      - script.execute: { id: on_button_release, btn: "A" }
+  - id: !extend btn_b
+    on_click:
+      max_length: ${ep_click_max}
+      then:
+        - script.execute: { id: fire_button, button: "B", action: click }
+    on_press:
+      - script.execute: { id: hold_b, btn: "B" }
+    on_release:
+      - script.execute: { id: on_button_release, btn: "B" }
+  - id: !extend btn_c
+    on_click:
+      max_length: ${ep_click_max}
+      then:
+        - script.execute: { id: fire_button, button: "C", action: click }
+    on_press:
+      - script.execute: { id: hold_c, btn: "C" }
+    on_release:
+      - script.execute: { id: on_button_release, btn: "C" }
+
+interval:
+  - interval: ${ep_ready_retry}
+    then:
+      - if:
+          condition:
+            lambda: return api::global_api_server->is_connected() && !id(ready_acked);
+          then:
+            - script.execute: send_ready
+
+font:
+  - file: "gfonts://Roboto@500"
+    id: f_title
+    size: 24
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Roboto"
+    id: f_row
+    size: 22
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Roboto"
+    id: f_small
+    size: 15
+    glyphsets: [GF_Latin_Core]
+  # Icon subset. Keep in sync with the icon names in docs/protocol.md.
+  - file:
+      type: web
+      url: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+    id: f_icon
+    size: 20
+    glyphs:
+      - "\U000F0335" # bulb   (mdi-lightbulb)
+      - "\U000F081A" # door   (mdi-door)
+      - "\U000F033E" # lock   (mdi-lock)
+      - "\U000F050F" # temp   (mdi-thermometer)
+      - "\U000F0210" # fan    (mdi-fan)
+      - "\U000F0319" # disconnected marker (mdi-lan-disconnect)
+
+display:
+  - id: !extend disp
+    lambda: |-
+      // Truncate to at most n UTF-8 code points.
+      auto clip = [](const std::string &s, size_t n) -> std::string {
+        size_t cps = 0, i = 0;
+        while (i < s.size()) {
+          if (cps == n) return s.substr(0, i);
+          unsigned char c = s[i];
+          i += c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : 4;
+          cps++;
+        }
+        return s;
+      };
+      auto color_for = [](const std::string &name, Color dflt) -> Color {
+        if (name == "ok") return Color(${ep_color_ok});
+        if (name == "warn") return Color(${ep_color_warn});
+        if (name == "alert") return Color(${ep_color_alert});
+        if (name == "muted") return Color(${ep_color_muted});
+        return dflt;
+      };
+      auto glyph_for = [](const std::string &icon) -> const char * {
+        if (icon == "bulb") return "\U000F0335";
+        if (icon == "door") return "\U000F081A";
+        if (icon == "lock") return "\U000F033E";
+        if (icon == "temp") return "\U000F050F";
+        if (icon == "fan") return "\U000F0210";
+        return nullptr;
+      };
+
+      const int W = ${ep_width};
+      const int H = it.get_height();
+      const bool connected = api::global_api_server->is_connected();
+      it.fill(Color::BLACK);
+
+      // Full-screen message overlay (show_message)
+      if (id(msg_active)) {
+        it.filled_rectangle(0, 0, W, ${ep_title_h}, Color(${ep_color_title_bg}));
+        it.print(8, ${ep_title_h} / 2, id(f_title), Color(${ep_color_text}), TextAlign::CENTER_LEFT,
+                 clip(id(msg_title), 24).c_str());
+        // Naive word wrap by character count.
+        const size_t per_line = 26;
+        std::string body = id(msg_body), line;
+        int y = ${ep_title_h} + 24;
+        size_t pos = 0;
+        while (pos < body.size() && y < H - 10) {
+          size_t end = std::min(body.size(), pos + per_line);
+          size_t nl = body.find('\n', pos);
+          if (nl != std::string::npos && nl < end) end = nl;
+          else if (end < body.size()) {
+            size_t sp = body.rfind(' ', end);
+            if (sp != std::string::npos && sp > pos) end = sp;
+          }
+          it.print(8, y, id(f_row), Color(${ep_color_text}), TextAlign::CENTER_LEFT,
+                   body.substr(pos, end - pos).c_str());
+          pos = end;
+          while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\n')) pos++;
+          y += ${ep_row_h};
+        }
+        return;
+      }
+
+      if (!id(has_page)) {
+        it.print(W / 2, H / 2, id(f_row), Color(${ep_color_muted}), TextAlign::CENTER,
+                 connected ? "Waiting for Home Assistant…" : "Connecting…");
+        if (!connected)
+          it.print(W - 6, 6, id(f_icon), Color(${ep_color_alert}), TextAlign::TOP_RIGHT, "\U000F0319");
+        return;
+      }
+
+      // Title bar: title left, index/count and disconnected marker right
+      it.filled_rectangle(0, 0, W, ${ep_title_h}, Color(${ep_color_title_bg}));
+      int right = W - 8;
+      if (id(pg_count) > 1) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%d/%d", id(pg_index) + 1, id(pg_count));
+        int x1, y1, w, h;
+        it.get_text_bounds(right, ${ep_title_h} / 2, buf, id(f_small), TextAlign::CENTER_RIGHT, &x1, &y1, &w, &h);
+        it.print(right, ${ep_title_h} / 2, id(f_small), Color(${ep_color_label}), TextAlign::CENTER_RIGHT, buf);
+        right -= w + 8;
+      }
+      if (!connected) {
+        it.print(right, ${ep_title_h} / 2, id(f_icon), Color(${ep_color_alert}), TextAlign::CENTER_RIGHT, "\U000F0319");
+      }
+      it.print(8, ${ep_title_h} / 2, id(f_title), Color(${ep_color_text}), TextAlign::CENTER_LEFT,
+               clip(id(pg_title), 24).c_str());
+
+      // Notice banner under the title bar. With a notice, rows move down by the
+      // banner height and their spacing shrinks so the last row clears the footer.
+      int y = ${ep_row_y0};
+      int row_step = ${ep_row_h};
+      if (!id(pg_notice).empty()) {
+        const int top = ${ep_title_h}, nh = ${ep_notice_h};
+        it.filled_rectangle(0, top, W, nh, Color(${ep_color_notice_bg}));
+        it.print(W / 2, top + nh / 2, id(f_small), Color(${ep_color_text}), TextAlign::CENTER,
+                 clip(id(pg_notice), 40).c_str());
+        y += nh - (${ep_row_y0} - ${ep_title_h} - ${ep_row_h} / 2);
+        const int last_y = ${ep_footer_y} - ${ep_row_h};
+        if (${ep_max_rows} > 1)
+          row_step = std::min(row_step, (last_y - y) / (${ep_max_rows} - 1));
+      }
+
+      // Rows
+      for (size_t i = 0; i < id(pg_rows).size(); i++, y += row_step) {
+        const auto &r = id(pg_rows)[i];
+        const int level = id(pg_levels)[i];
+        const std::string &label = r[0], &value = r[1], &unit = r[2], &color = r[3], &icon = r[4];
+
+        int label_x = 8;
+        const char *g = glyph_for(icon);
+        // With a level, the bulb sits next to the bar instead of the left column.
+        if (g != nullptr && !(level >= 0 && icon == "bulb")) {
+          it.print(8, y, id(f_icon), Color(${ep_color_label}), TextAlign::CENTER_LEFT, g);
+          label_x = 32;
+        }
+        it.print(label_x, y, id(f_row), Color(${ep_color_label}), TextAlign::CENTER_LEFT, clip(label, 14).c_str());
+
+        if (level >= 0) {
+          const int bx = ${ep_bar_x}, bw = ${ep_bar_w}, by = y - 6;
+          Color bulb = level > 0 ? Color(100 + level * 155 / 100, 80 + level * 120 / 100, 0) : Color(70, 70, 70);
+          it.print(bx - 4, y, id(f_icon), bulb, TextAlign::CENTER_RIGHT, "\U000F0335");
+          it.rectangle(bx, by, bw, 12, Color(90, 90, 90));
+          int fw = (bw - 4) * level / 100;
+          if (fw > 0) it.filled_rectangle(bx + 2, by + 2, fw, 8, Color(${ep_color_warn}));
+        }
+
+        std::string v = clip(value, 10);
+        if (!unit.empty()) v += unit == "%" || unit == "°" || unit.rfind("°", 0) == 0 ? unit : " " + unit;
+        it.print(W - 8, y, id(f_row), color_for(color, Color(${ep_color_text})), TextAlign::CENTER_RIGHT, v.c_str());
+      }
+
+      // Footer hints, centred over buttons A / B / C
+      const int hx[3] = {${ep_hint_a_x}, ${ep_hint_b_x}, ${ep_hint_c_x}};
+      for (int i = 0; i < 3; i++) {
+        const auto &h = id(pg_hints)[i];
+        if (!h.empty())
+          it.print(hx[i], ${ep_footer_y}, id(f_small), Color(${ep_color_hint}), TextAlign::CENTER, clip(h, 8).c_str());
+      }

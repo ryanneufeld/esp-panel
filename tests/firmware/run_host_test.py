@@ -1,0 +1,193 @@
+"""Drive the host build of the ESP Panel firmware over the ESPHome API.
+
+Checks the v1 protocol end to end without hardware:
+  - `ready` event after connect
+  - `set_page` rendering (BMP snapshots for visual review)
+  - `show_message` overlay and timeout
+  - button click / hold / repeat / release events
+
+Usage:
+  esphome compile tests/firmware/host-test.yaml
+  python tests/firmware/run_host_test.py [--out DIR]
+
+Needs `aioesphomeapi` (installed with esphome).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from aioesphomeapi import APIClient, HomeassistantServiceCall
+
+HERE = Path(__file__).resolve().parent
+PROGRAM = HERE / ".esphome/build/esp-panel-test/.pioenvs/esp-panel-test/program"
+EVENT = "esphome.esp_panel"
+PANEL = "esp-panel-test"
+
+PAGE_FULL = {
+    "v": 1,
+    "title": "Garage",
+    "index": 0,
+    "count": 3,
+    "rows": [
+        {"label": "Lights", "value": "On", "color": "warn", "level": 60, "icon": "bulb"},
+        {"label": "Door", "value": "Closed", "color": "ok", "icon": "door"},
+        {"label": "Front lock", "value": "Unlocked", "color": "alert", "icon": "lock"},
+        {"label": "Temp", "value": "4.5", "unit": "°C", "icon": "temp"},
+        {"label": "Fan", "value": "Off", "color": "muted", "icon": "fan", "level": 0},
+        {"label": "Humidity", "value": "48", "unit": "%"},
+        {"label": "Seventh row", "value": "dropped"},
+    ],
+    "hints": {"a": "<", "b": "Toggle", "c": ">"},
+    "notice": None,
+    "future_field": {"ignored": True},
+}
+
+PAGE_NOTICE = {
+    "v": 1,
+    "title": "A very long page title that must be clipped",
+    "index": 2,
+    "count": 12,
+    "rows": [
+        {"label": "Kitchen ceiling light", "value": "On", "color": "warn", "level": 100, "icon": "bulb"},
+        {"label": "Hallway", "value": "Off", "color": "ok", "level": 0},
+        {"label": "Sensor", "value": "—", "color": "muted"},
+        {"label": "Power", "value": "1234567890123", "unit": "W"},
+        {"label": "Garage door", "value": "Open", "color": "warn", "icon": "door"},
+        {"label": "Smoke", "value": "Detected", "color": "alert"},
+    ],
+    "hints": {"a": "<", "b": None, "c": ">"},
+    "notice": "Unavailable",
+}
+
+
+class Failure(Exception):
+    pass
+
+
+async def main(out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.bmp"):
+        old.unlink()
+    env = {**os.environ, "ESPHOME_SNAPSHOT_DIR": str(out)}
+    proc = subprocess.Popen(
+        [str(PROGRAM)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        return await run(out)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+async def run(out: Path) -> int:
+    cli = APIClient("127.0.0.1", 6053, None)
+    for _ in range(50):
+        try:
+            await cli.connect(login=True)
+            break
+        except Exception:  # noqa: BLE001 - device still booting
+            await asyncio.sleep(0.2)
+    else:
+        raise Failure("could not connect to host firmware")
+
+    events: list[dict[str, str]] = []
+
+    def on_call(call: HomeassistantServiceCall) -> None:
+        if call.is_event and call.service == EVENT:
+            events.append(dict(call.data))
+
+    cli.subscribe_service_calls(on_call)
+    _, services = await cli.list_entities_services()
+    svc = {s.name: s for s in services}
+
+    async def call(name: str, **data) -> None:
+        await cli.execute_service(svc[name], data)
+
+    async def snap(name: str) -> None:
+        await asyncio.sleep(0.3)
+        await call("snapshot", filename=name)
+        await asyncio.sleep(0.3)
+
+    failures: list[str] = []
+
+    def check(cond: bool, msg: str) -> None:
+        print(("PASS " if cond else "FAIL ") + msg)
+        if not cond:
+            failures.append(msg)
+
+    # ready ---------------------------------------------------------------
+    await asyncio.sleep(1.5)
+    check(
+        {"v": "1", "panel": PANEL, "type": "ready"} in events,
+        f"ready event after connect (got {events})",
+    )
+    await snap("01-waiting")
+
+    # set_page ------------------------------------------------------------
+    await call("set_page", payload=json.dumps(PAGE_FULL))
+    await snap("02-page-full")
+    await call("set_page", payload=json.dumps(PAGE_NOTICE))
+    await snap("03-page-notice-clipping")
+    await call("set_page", payload='{"v": 2, "title": "Rejected"}')
+    await snap("04-after-bad-version")  # must still show PAGE_NOTICE
+    await call("set_page", payload="not json")
+    events.clear()
+    await asyncio.sleep(11)  # past ep_ready_retry: a valid page was received
+    check(not any(e.get("type") == "ready" for e in events), "no ready retry once a page arrived")
+
+    # show_message --------------------------------------------------------
+    await call(
+        "show_message",
+        title="Doorbell",
+        body="Someone is at the front door. This body is long enough to wrap onto several lines.",
+        seconds=2,
+    )
+    await snap("05-message")
+    await asyncio.sleep(2.5)
+    await snap("06-after-message")
+
+    # buttons -------------------------------------------------------------
+    async def press(btn: str, seconds: float) -> list[dict[str, str]]:
+        events.clear()
+        await call("sim_button", btn=btn, pressed=True)
+        await asyncio.sleep(seconds)
+        await call("sim_button", btn=btn, pressed=False)
+        await asyncio.sleep(0.4)
+        return [e.get("action") for e in events if e.get("button") == btn]
+
+    for btn in "ABC":
+        got = await press(btn, 0.15)
+        check(got == ["click"], f"{btn} short press -> click (got {got})")
+
+    got = await press("A", 0.45)
+    check(got == [], f"A 450 ms press -> nothing (got {got})")
+
+    got = await press("C", 1.25)
+    check(
+        got == ["hold", "repeat", "repeat", "release"],
+        f"C 1.25 s hold -> hold, repeat x2, release (got {got})",
+    )
+    sample = next(e for e in events if e.get("action") == "hold")
+    check(
+        sample == {"v": "1", "panel": PANEL, "button": "C", "action": "hold"},
+        f"event payload shape (got {sample})",
+    )
+
+    await cli.disconnect()
+    print(f"\nSnapshots in {out}")
+    print("FAILED" if failures else "ALL PASSED")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=HERE / "snapshots")
+    args = ap.parse_args()
+    sys.exit(asyncio.run(main(args.out.resolve())))

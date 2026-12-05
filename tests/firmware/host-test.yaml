@@ -1,0 +1,7 @@
+substitutions:
+  name: esp-panel-test
+  friendly_name: ESP Panel Test
+
+packages:
+  esp_panel: !include ../../esphome/esp_panel.yaml
+  board: !include host-board.yaml

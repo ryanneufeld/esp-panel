@@ -1,0 +1,31 @@
+# ESP Panel add-on: M5Stack BTC standing base with SHT30 (2020.5+ revision).
+# Exposes temperature and humidity to HA as normal ESPHome sensors.
+#
+# The SHT30 sits on the Core's internal I2C bus (SDA GPIO21, SCL GPIO22),
+# address 0x44. Don't add another 0x44 device (e.g. an ENV unit) on that bus.
+# Older bases with a DHT12 are not supported by this file.
+#
+# The Core warms the base, so readings run high. Measure against a reference
+# thermometer and set btc_temp_offset (e.g. "-3.0") in your device file.
+#
+# Requires a board file that defines i2c id `i2c_bus` (boards/m5stack-basic.yaml does).
+
+substitutions:
+  btc_temp_offset: "0.0"
+  btc_update_interval: "60s"
+
+sensor:
+  - platform: sht3xd
+    i2c_id: i2c_bus
+    address: 0x44
+    update_interval: ${btc_update_interval}
+    temperature:
+      name: Temperature
+      id: btc_temperature
+      accuracy_decimals: 1
+      filters:
+        - offset: ${btc_temp_offset}
+    humidity:
+      name: Humidity
+      id: btc_humidity
+      accuracy_decimals: 0

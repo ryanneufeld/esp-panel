@@ -1,0 +1,16 @@
+# ESPHome
+esphome/.esphome/
+esphome/secrets.yaml
+esphome/build/
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# Spec bundle
+esp-panel-spec.zip
+tests/firmware/.esphome/
+tests/firmware/snapshots/
+.ha.env
+dist/
+.venv-ha/

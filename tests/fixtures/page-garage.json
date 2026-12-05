@@ -1,0 +1,8 @@
+{"v":1,"title":"Garage","index":0,"count":3,
+ "rows":[{"label":"Lights","value":"On","color":"warn","level":60,"icon":"bulb"},
+         {"label":"Door","value":"Closed","color":"ok","icon":"door"},
+         {"label":"Lock","value":"Unlocked","color":"alert","icon":"lock"},
+         {"label":"Temp","value":"4.5","unit":"°C","icon":"temp"},
+         {"label":"Fan","value":"Off","color":"muted","icon":"fan","level":0},
+         {"label":"Humidity","value":"48","unit":"%"}],
+ "hints":{"a":"<","b":"Toggle","c":">"},"notice":null}

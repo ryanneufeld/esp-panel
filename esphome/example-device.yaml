@@ -1,0 +1,25 @@
+# Copy this file into your ESPHome config directory and adjust it.
+# Pin the packages to a release tag; see https://github.com/ryanneufeld/esp-panel/releases
+substitutions:
+  name: garage-panel
+  friendly_name: Garage Panel
+
+packages:
+  # Core package first, board second (board substitutions override layout defaults).
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v0.2.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v0.2.0
+  # Optional: BTC standing base with SHT30 (temperature + humidity)
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v0.2.0
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password

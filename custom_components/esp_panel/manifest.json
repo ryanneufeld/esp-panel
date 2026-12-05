@@ -1,0 +1,14 @@
+{
+  "domain": "esp_panel",
+  "name": "ESP Panel",
+  "after_dependencies": ["lovelace"],
+  "codeowners": ["@ryanneufeld"],
+  "config_flow": true,
+  "dependencies": ["esphome"],
+  "documentation": "https://github.com/ryanneufeld/esp-panel",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/ryanneufeld/esp-panel/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}

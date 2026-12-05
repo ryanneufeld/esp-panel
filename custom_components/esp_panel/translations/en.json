@@ -1,0 +1,46 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add ESP Panel",
+        "description": "Pick the ESPHome device running the ESP Panel firmware package.",
+        "data": {
+          "device_id": "ESPHome device"
+        }
+      },
+      "check": {
+        "title": "Panel not ready",
+        "description": "Fix the problem below for **{device}**, then select Submit to check again."
+      }
+    },
+    "error": {
+      "no_set_page": "The action `{service}` does not exist. Flash the device with the ESP Panel package (esp_panel.yaml) and wait for it to reconnect.",
+      "actions_not_allowed": "The device is not allowed to send events to Home Assistant. Open Settings → Devices & services → ESPHome → {device} → Configure, enable \"Allow the device to perform Home Assistant actions\", then try again."
+    },
+    "abort": {
+      "already_configured": "This panel is already set up.",
+      "not_esphome": "That device is not managed by the ESPHome integration."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Panel pages",
+        "description": "Pick up to six entities per page. Empty pages are skipped. B toggles the first toggleable entity on the page; holding A or C dims the first light.",
+        "data": {
+          "page_1_title": "Page 1 title",
+          "page_1_entities": "Page 1 entities (up to 6)",
+          "page_2_title": "Page 2 title",
+          "page_2_entities": "Page 2 entities (up to 6)",
+          "page_3_title": "Page 3 title",
+          "page_3_entities": "Page 3 entities (up to 6)",
+          "brightness_step": "Brightness step per hold/repeat",
+          "repeat": "Keep dimming while the button is held"
+        }
+      }
+    },
+    "error": {
+      "too_many_rows": "A page can show at most 6 entities."
+    }
+  }
+}

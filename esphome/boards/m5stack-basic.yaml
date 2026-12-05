@@ -1,0 +1,76 @@
+# ESP Panel — board file for the M5Stack Basic Core (v2.7).
+#
+# Supplies the hardware only: display `disp`, buttons `btn_a` / `btn_b` / `btn_c`
+# and the backlight light. The core package (esp_panel.yaml) attaches the drawing
+# lambda and the button logic to these IDs, so it never references pins.
+
+esp32:
+  board: m5stack-core-esp32
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+# Internal I2C bus (also used by the IP5306 power chip and M-Bus bases).
+i2c:
+  id: i2c_bus
+  sda: GPIO21
+  scl: GPIO22
+
+# `ili9xxx` is deprecated (removal in ESPHome 2027.5); `mipi_spi` replaces it.
+# Without PSRAM, mipi_spi picks a partial frame buffer automatically, so the full
+# 16-bit palette works and the drawing lambda runs once per buffer slice.
+display:
+  - platform: mipi_spi
+    id: disp
+    model: M5CORE # CS 14, DC 27, RST 33
+    invert_colors: true
+    update_interval: never
+
+# Backlight exposed to HA as a dimmable light (night dimming, wake on motion, ...)
+output:
+  - platform: ledc
+    pin: GPIO32
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: Backlight
+    id: backlight
+    restore_mode: ALWAYS_ON
+
+binary_sensor:
+  - platform: gpio
+    id: btn_a
+    name: Button A
+    pin: { number: GPIO39, inverted: true }
+  - platform: gpio
+    id: btn_b
+    name: Button B
+    pin: { number: GPIO38, inverted: true }
+  - platform: gpio
+    id: btn_c
+    name: Button C
+    pin: { number: GPIO37, inverted: true }
+
+# Speaker: GPIO25 (reserved for a later rtttl chime action; not used yet).
+
+substitutions:
+  # Layout for a 320x240 screen. Other boards override these.
+  ep_width: "320"
+  ep_title_h: "36"
+  ep_row_y0: "56"
+  ep_row_h: "28"
+  ep_max_rows: "6"
+  ep_footer_y: "230"
+  ep_hint_a_x: "68"
+  ep_hint_b_x: "160"
+  ep_hint_c_x: "252"
+  ep_bar_x: "182"
+  ep_bar_w: "70"
+  ep_notice_h: "20"

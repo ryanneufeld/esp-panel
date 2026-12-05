@@ -1,0 +1,40 @@
+alias: M5 panel - buttons
+mode: queued
+max: 10
+triggers:
+  - trigger: event
+    event_type: esphome.m5_panel_button
+    id: ok
+  - trigger: event
+    event_type: esphome.m5_panel_dim
+    id: dim
+variables:
+  action_entity: >-
+    {%- set ns = namespace(pages=[]) -%}
+    {%- for i in range(1, 9) -%}
+      {%- set s = states('input_text.m5_page_' ~ i) -%}
+      {%- if s not in ['unknown', 'unavailable', ''] -%}{%- set ns.pages = ns.pages + [s] -%}{%- endif -%}
+    {%- endfor -%}
+    {%- set n = ns.pages | count -%}
+    {%- if n > 0 -%}
+      {%- set p = trigger.event.data.page | int(0) % n -%}
+      {%- set a = ns.pages[p].split('|') | select('match', '@') | list -%}
+      {{- a[0][1:] | trim if a else '' -}}
+    {%- endif -%}
+conditions:
+  - condition: template
+    value_template: "{{ action_entity != '' }}"
+actions:
+  - choose:
+      - conditions: "{{ trigger.id == 'dim' and action_entity.startswith('light.') }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ action_entity }}"
+            data:
+              brightness_step_pct: "{{ trigger.event.data.step | int(0) }}"
+      - conditions: "{{ trigger.id == 'ok' }}"
+        sequence:
+          - action: homeassistant.toggle
+            target:
+              entity_id: "{{ action_entity }}"

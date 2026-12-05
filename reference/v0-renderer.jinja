@@ -1,0 +1,29 @@
+{%- set ns = namespace(pages=[]) -%}
+{%- for i in range(1, 9) -%}
+  {%- set s = states('input_text.m5_page_' ~ i) -%}
+  {%- if s not in ['unknown', 'unavailable', ''] -%}{%- set ns.pages = ns.pages + [s] -%}{%- endif -%}
+{%- endfor -%}
+{%- set n = ns.pages | count -%}
+{%- if n == 0 -%}
+No pages|Fill in M5 Page 1;
+{%- else -%}
+  {%- set p = states('sensor.m5_panel_page') | int(0) % n -%}
+  {%- set parts = ns.pages[p].split('|') -%}
+  {%- set out = namespace(s=parts[0] ~ '  ' ~ (p + 1) ~ '/' ~ n) -%}
+  {%- for r in parts[1:] if not r.startswith('@') -%}
+    {%- set kv = r.split('=', 1) -%}
+    {%- if kv | count == 2 -%}
+      {%- set e = kv[1] | trim -%}
+      {%- set st = states(e) -%}
+      {%- set u = state_attr(e, 'unit_of_measurement') -%}
+      {%- set c = 'y' if st in ['on', 'open', 'unlocked', 'opening'] else ('g' if st in ['off', 'closed', 'locked'] else '') -%}
+      {%- set modes = state_attr(e, 'supported_color_modes') or [] -%}
+      {%- set dim = e.startswith('light.') and modes | reject('eq', 'onoff') | list | count > 0 -%}
+      {%- set b = ((state_attr(e, 'brightness') | int(0)) * 100 / 255) | round | int if dim and st == 'on' else (0 if dim and st == 'off' else '') -%}
+      {%- set out.s = out.s ~ '|' ~ kv[0] | trim ~ ';' ~ (st | title if c else st) ~ (' ' ~ u if u else '') ~ (';' ~ c if c else '') ~ (';' ~ b if c and b != '' else '') -%}
+    {%- else -%}
+      {%- set out.s = out.s ~ '|' ~ r ~ ';' -%}
+    {%- endif -%}
+  {%- endfor -%}
+{{ out.s[:255] }}
+{%- endif -%}

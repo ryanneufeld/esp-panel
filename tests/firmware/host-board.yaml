@@ -1,0 +1,69 @@
+# Test board: runs the core package on the host (macOS/Linux) with a headless
+# SDL display. Buttons are template binary sensors driven over the API, and
+# `snapshot` writes the screen to $ESPHOME_SNAPSHOT_DIR as a BMP.
+# Requires SDL2 (brew install sdl2 / apt install libsdl2-dev).
+
+host:
+
+# GPIO buttons publish their idle state at boot; do the same here so the first
+# simulated press is a real ON transition and not the initial state.
+esphome:
+  on_boot:
+    - lambda: |-
+        id(btn_a).publish_state(false);
+        id(btn_b).publish_state(false);
+        id(btn_c).publish_state(false);
+
+display:
+  - platform: sdl
+    id: disp
+    headless: true
+    dimensions:
+      width: 320
+      height: 240
+    update_interval: never
+
+output:
+  - platform: template
+    id: backlight_out
+    type: float
+    write_action:
+      - logger.log:
+          format: "backlight %.2f"
+          args: [state]
+
+light:
+  - platform: monochromatic
+    output: backlight_out
+    name: Backlight
+    id: backlight
+    restore_mode: ALWAYS_ON
+
+binary_sensor:
+  - platform: template
+    id: btn_a
+    name: Button A
+  - platform: template
+    id: btn_b
+    name: Button B
+  - platform: template
+    id: btn_c
+    name: Button C
+
+api:
+  actions:
+    - action: sim_button
+      variables:
+        btn: string
+        pressed: bool
+      then:
+        - lambda: |-
+            auto *b = btn == "A" ? id(btn_a) : btn == "B" ? id(btn_b) : id(btn_c);
+            b->publish_state(pressed);
+    - action: snapshot
+      variables:
+        filename: string
+      then:
+        - snapshot.take:
+            id: disp
+            filename: !lambda return filename;

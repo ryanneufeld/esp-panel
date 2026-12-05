@@ -1,0 +1,210 @@
+# M5Stack Basic Core v2.7 — generic Home Assistant "dumb terminal"
+# Layout + content are defined in HA (sensor.m5_panel_content). Flash once.
+#
+# Buttons:  A (left) = previous page   B (middle) = action   C (right) = next page
+#           Hold A / C = dim / brighten the page's @light
+# Content format (one HA text state, <=255 chars):
+#   Title|Label;Value[;color[;brightness]]|...
+#   color: r / g / y (optional). Up to 6 rows.
+
+substitutions:
+  name: m5-panel
+  friendly_name: M5 Panel
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: m5stack-core-esp32
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret m5_panel_api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret m5_panel_api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+globals:
+  - id: page
+    type: int
+    restore_value: true
+    initial_value: "0"
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+# Backlight exposed to HA as a dimmable light (night dimming, wake on motion, etc.)
+output:
+  - platform: ledc
+    pin: GPIO32
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: Backlight
+    id: backlight
+    restore_mode: ALWAYS_ON
+
+# Current page index -> HA. HA's template picks the page with modulo, so no page count lives here.
+sensor:
+  - platform: template
+    name: Page
+    id: page_sensor
+    accuracy_decimals: 0
+    update_interval: never
+    lambda: return id(page);
+
+text_sensor:
+  - platform: homeassistant
+    id: content
+    entity_id: sensor.m5_panel_content
+    on_value:
+      - component.update: disp
+
+binary_sensor:
+  # Short press (<400 ms) = change page. Hold (>500 ms) = dim/brighten the page's @light.
+  - platform: gpio
+    id: btn_a
+    name: Button A
+    pin: { number: GPIO39, inverted: true }
+    on_click:
+      max_length: 400ms
+      then:
+        - lambda: id(page) -= 1;
+        - component.update: page_sensor
+    on_press:
+      - script.execute: { id: hold_dim, step: -10 }
+    on_release:
+      - script.stop: hold_dim
+  - platform: gpio
+    id: btn_b
+    name: Button B
+    pin: { number: GPIO38, inverted: true }
+    on_press:
+      - homeassistant.event:
+          event: esphome.m5_panel_button
+          data:
+            button: B
+            page: !lambda return to_string(id(page));
+  - platform: gpio
+    id: btn_c
+    name: Button C
+    pin: { number: GPIO37, inverted: true }
+    on_click:
+      max_length: 400ms
+      then:
+        - lambda: id(page) += 1;
+        - component.update: page_sensor
+    on_press:
+      - script.execute: { id: hold_dim, step: 10 }
+    on_release:
+      - script.stop: hold_dim
+
+script:
+  - id: hold_dim
+    mode: restart
+    parameters:
+      step: int
+    then:
+      - delay: 500ms
+      - while:
+          condition:
+            or:
+              - binary_sensor.is_on: btn_a
+              - binary_sensor.is_on: btn_c
+          then:
+            - homeassistant.event:
+                event: esphome.m5_panel_dim
+                data:
+                  step: !lambda return to_string(step);
+                  page: !lambda return to_string(id(page));
+            - delay: 300ms
+
+font:
+  - file: "gfonts://Roboto@500"
+    id: f_title
+    size: 24
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Roboto"
+    id: f_row
+    size: 22
+    glyphsets: [GF_Latin_Core]
+
+display:
+  - platform: ili9xxx
+    id: disp
+    model: M5STACK
+    cs_pin: GPIO14
+    dc_pin: GPIO27
+    reset_pin: GPIO33
+    invert_colors: true
+    color_palette: 8BIT   # no PSRAM; full 16-bit buffer won't fit comfortably
+    update_interval: never
+    lambda: |-
+      auto split = [](const std::string &s, char d) {
+        std::vector<std::string> out;
+        size_t start = 0, pos;
+        while ((pos = s.find(d, start)) != std::string::npos) {
+          out.push_back(s.substr(start, pos - start));
+          start = pos + 1;
+        }
+        out.push_back(s.substr(start));
+        return out;
+      };
+
+      it.fill(Color::BLACK);
+      if (!id(content).has_state() || id(content).state.empty()) {
+        it.print(160, 120, id(f_row), Color(128, 128, 128), TextAlign::CENTER, "Waiting for HA");
+        return;
+      }
+
+      auto lines = split(id(content).state, '|');
+      it.filled_rectangle(0, 0, 320, 36, Color(30, 60, 120));
+      it.print(8, 18, id(f_title), Color::WHITE, TextAlign::CENTER_LEFT, lines[0].c_str());
+
+      int y = 56;
+      for (size_t i = 1; i < lines.size() && i <= 6; i++, y += 28) {
+        auto f = split(lines[i], ';');
+        Color c = Color::WHITE;
+        if (f.size() > 2) {
+          if (f[2] == "r") c = Color(255, 80, 80);
+          else if (f[2] == "g") c = Color(80, 220, 120);
+          else if (f[2] == "y") c = Color(255, 200, 0);
+        }
+        it.print(8, y, id(f_row), Color(170, 170, 170), TextAlign::CENTER_LEFT, f[0].c_str());
+        // Optional 4th field = brightness 0-100: bulb that glows + level bar
+        if (f.size() > 3 && !f[3].empty()) {
+          int bri = atoi(f[3].c_str());
+          if (bri < 0) bri = 0;
+          if (bri > 100) bri = 100;
+          int bx = 182, bw = 70, by = y - 6;
+          Color bulb = bri > 0 ? Color(100 + bri * 155 / 100, 80 + bri * 120 / 100, 0) : Color(70, 70, 70);
+          it.filled_circle(bx - 14, y - 1, 7, bulb);
+          it.filled_rectangle(bx - 17, y + 6, 7, 3, Color(130, 130, 130));
+          it.rectangle(bx, by, bw, 12, Color(90, 90, 90));
+          int fw = (bw - 4) * bri / 100;
+          if (fw > 0) it.filled_rectangle(bx + 2, by + 2, fw, 8, Color(255, 200, 0));
+        }
+        if (f.size() > 1)
+          it.print(312, y, id(f_row), c, TextAlign::CENTER_RIGHT, f[1].c_str());
+      }
+
+      // Button hints, aligned over A / B / C
+      Color hint(110, 110, 110);
+      it.print(68, 230, id(f_row), hint, TextAlign::CENTER, "<");
+      it.print(160, 230, id(f_row), hint, TextAlign::CENTER, "OK");
+      it.print(252, 230, id(f_row), hint, TextAlign::CENTER, ">");

@@ -1,0 +1,24 @@
+# Existing v0 panel migrated to ESP Panel. Same node name and key as v0, so
+# the HA config entry carries over. Uses packages from this checkout.
+substitutions:
+  name: m5-panel
+  friendly_name: M5 Panel
+
+packages:
+  esp_panel: !include esp_panel.yaml
+  board: !include boards/m5stack-basic.yaml
+  # Optional: BTC standing base with SHT30 (temperature + humidity)
+  btc_base: !include addons/m5stack-btc-base.yaml
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password

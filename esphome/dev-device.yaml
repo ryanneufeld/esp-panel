@@ -1,0 +1,24 @@
+# Local development / CI config: same as example-device.yaml, but uses the
+# packages from this checkout instead of GitHub.
+substitutions:
+  name: esp-panel-dev
+  friendly_name: ESP Panel Dev
+
+packages:
+  esp_panel: !include esp_panel.yaml
+  board: !include boards/m5stack-basic.yaml
+  # Optional: BTC standing base with SHT30 (temperature + humidity)
+  btc_base: !include addons/m5stack-btc-base.yaml
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
