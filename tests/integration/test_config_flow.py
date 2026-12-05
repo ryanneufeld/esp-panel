@@ -21,8 +21,16 @@ async def _start(hass: HomeAssistant, panel: FakePanel):
     )
 
 
+async def _manual(hass: HomeAssistant, result):
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["manual", "dashboard"]
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "manual"}
+    )
+
+
 async def test_happy_path(hass: HomeAssistant, fake_panel: FakePanel) -> None:
-    result = await _start(hass, fake_panel)
+    result = await _manual(hass, await _start(hass, fake_panel))
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "M5 Panel"
     assert result["data"] == {
@@ -42,6 +50,7 @@ async def test_missing_firmware_then_retry(hass: HomeAssistant, fake_panel: Fake
 
     hass.services.async_register("esphome", "m5_panel_set_page", lambda call: None)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await _manual(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
@@ -56,6 +65,7 @@ async def test_actions_not_allowed_then_retry(hass: HomeAssistant, fake_panel: F
         fake_panel.esphome_entry, options={"allow_service_calls": True}
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await _manual(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 

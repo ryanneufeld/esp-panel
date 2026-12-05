@@ -49,7 +49,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: esp_panel.esp_panel
-    version: "0.3.0"
+    version: "0.4.0"
 
 logger:
 

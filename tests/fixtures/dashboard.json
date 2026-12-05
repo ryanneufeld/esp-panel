@@ -1,0 +1,65 @@
+{
+  "title": "Panels",
+  "views": [
+    {
+      "title": "Garage",
+      "path": "garage",
+      "cards": [
+        {"type": "markdown", "content": "Hello"},
+        {
+          "type": "entities",
+          "title": "Lights",
+          "entities": [
+            "light.garage",
+            {"entity": "cover.garage_door", "name": "Door", "icon": "mdi:garage-variant"},
+            {"type": "divider"},
+            {"type": "section", "label": "More"}
+          ]
+        },
+        {"type": "tile", "entity": "switch.heater", "tap_action": {"action": "toggle"}},
+        {"type": "button", "entity": "sensor.not_toggleable"}
+      ]
+    },
+    {
+      "title": "Hidden",
+      "visible": false,
+      "cards": [{"type": "tile", "entity": "light.hidden"}]
+    },
+    {
+      "title": "Private",
+      "path": "_private",
+      "cards": [{"type": "tile", "entity": "light.private"}]
+    },
+    {
+      "title": "Living room",
+      "type": "sections",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "heading", "heading": "Lights"},
+            {"type": "tile", "entity": "sensor.temp", "name": "Temp"},
+            {"type": "tile", "entity": "light.lamp", "tap_action": {"action": "toggle", "entity": "switch.lamp_plug"}}
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {"type": "button", "entity": "fan.ceiling", "name": "Ceiling fan"},
+                {"type": "entities", "entities": ["lock.front", "binary_sensor.window", "light.ceiling", "sensor.hum", "sensor.extra"]}
+              ]
+            },
+            {"type": "map", "entities": ["person.x"]}
+          ]
+        }
+      ]
+    },
+    {
+      "path": "empty",
+      "cards": [{"type": "picture", "image": "x.png"}]
+    }
+  ]
+}

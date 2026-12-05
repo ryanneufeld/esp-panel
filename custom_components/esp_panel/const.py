@@ -16,6 +16,8 @@ CONF_NODE_NAME: Final = "node_name"
 CONF_SOURCE: Final = "source"
 SOURCE_MANUAL: Final = "manual"
 SOURCE_DASHBOARD: Final = "dashboard"
+CONF_DASHBOARD: Final = "dashboard"
+CONF_DEBUG: Final = "debug"
 
 # Options
 CONF_PAGES: Final = "pages"

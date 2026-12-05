@@ -16,6 +16,11 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_BRIGHTNESS_STEP,
+    CONF_DASHBOARD,
+    CONF_DEBUG,
+    CONF_SOURCE,
+    SOURCE_DASHBOARD,
+    SOURCE_MANUAL,
     CONF_ENTITY,
     CONF_HOLD_TARGET,
     CONF_ICON,
@@ -30,6 +35,13 @@ from .const import (
     ICONS,
     MAX_ROWS,
     TOGGLEABLE_DOMAINS,
+)
+from .sources import entry_dashboard, entry_source
+from .sources.dashboard import (
+    DashboardError,
+    async_list_dashboards,
+    async_load_dashboard,
+    pages_from_dashboard,
 )
 
 CONF_ENTITIES = "entities"
@@ -48,6 +60,18 @@ def _icon_selector() -> selector.SelectSelector:
             options=[ICON_AUTO, *ICONS],
             mode=selector.SelectSelectorMode.DROPDOWN,
             translation_key="icon",
+        )
+    )
+
+
+def dashboard_selector(dashboards: dict[str, str]) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[
+                selector.SelectOptionDict(value=key, label=title)
+                for key, title in dashboards.items()
+            ],
+            mode=selector.SelectSelectorMode.DROPDOWN,
         )
     )
 
@@ -111,11 +135,30 @@ class EspPanelOptionsFlow(OptionsFlow):
 
     # ------------------------------------------------------------------ main menu
 
+    @property
+    def source(self) -> str:
+        return self.opts.get(CONF_SOURCE) or entry_source(self.config_entry)
+
+    @property
+    def dashboard(self) -> str:
+        return self.opts.get(CONF_DASHBOARD) or entry_dashboard(self.config_entry)
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        unsaved = "**Unsaved changes.**" if self._dirty else ""
+        if self.source == SOURCE_DASHBOARD:
+            return self.async_show_menu(
+                step_id="init_dashboard",
+                menu_options=["source", "settings", "save"],
+                description_placeholders={
+                    "dashboard": async_list_dashboards(self.hass).get(self.dashboard, self.dashboard),
+                    "pages": await self._dashboard_preview(),
+                    "unsaved": unsaved,
+                },
+            )
         menu = ["add_page"]
         if self.pages:
             menu.append("select_page")
-        menu += ["settings", "save"]
+        menu += ["source", "settings", "save"]
         listing = "\n".join(
             f"{i}. {p.get(CONF_TITLE) or 'Untitled'} ({len(p.get(CONF_ROWS, []))} rows)"
             for i, p in enumerate(self.pages, 1)
@@ -123,11 +166,55 @@ class EspPanelOptionsFlow(OptionsFlow):
         return self.async_show_menu(
             step_id="init",
             menu_options=menu,
-            description_placeholders={
-                "pages": listing or "No pages yet.",
-                "unsaved": "**Unsaved changes.**" if self._dirty else "",
-            },
+            description_placeholders={"pages": listing or "No pages yet.", "unsaved": unsaved},
         )
+
+    async def _dashboard_preview(self) -> str:
+        try:
+            config = await async_load_dashboard(self.hass, self.dashboard)
+        except DashboardError as err:
+            return f"**Problem:** {err}"
+        pages = pages_from_dashboard(config)
+        if not pages:
+            return "No usable views."
+        return "\n".join(f"{i}. {p.title} ({len(p.rows)} rows)" for i, p in enumerate(pages, 1))
+
+    async def async_step_source(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        dashboards = async_list_dashboards(self.hass)
+        if user_input is not None:
+            source = user_input[CONF_SOURCE]
+            dashboard = user_input.get(CONF_DASHBOARD)
+            if source == SOURCE_DASHBOARD and not dashboard:
+                errors[CONF_DASHBOARD] = "dashboard_required"
+            else:
+                self.opts[CONF_SOURCE] = source
+                if dashboard:
+                    self.opts[CONF_DASHBOARD] = dashboard
+                self._changed()
+                return await self.async_step_init()
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_SOURCE, default=self.source): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[SOURCE_MANUAL, SOURCE_DASHBOARD],
+                    mode=selector.SelectSelectorMode.LIST,
+                    translation_key="source",
+                )
+            )
+        }
+        if dashboards:
+            current = self.dashboard if self.dashboard in dashboards else None
+            fields[vol.Optional(CONF_DASHBOARD, description=_suggested(current))] = (
+                dashboard_selector(dashboards)
+            )
+        return self.async_show_form(
+            step_id="source", data_schema=vol.Schema(fields), errors=errors
+        )
+
+    # Menu step ids must exist as methods; the dashboard menu reuses these.
+    async_step_init_dashboard = async_step_init
 
     async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_create_entry(data=self.opts)
@@ -138,6 +225,7 @@ class EspPanelOptionsFlow(OptionsFlow):
         if user_input is not None:
             self.opts[CONF_BRIGHTNESS_STEP] = int(user_input[CONF_BRIGHTNESS_STEP])
             self.opts[CONF_REPEAT] = user_input[CONF_REPEAT]
+            self.opts[CONF_DEBUG] = user_input.get(CONF_DEBUG, False)
             self._changed()
             return await self.async_step_init()
         return self.async_show_form(
@@ -158,6 +246,9 @@ class EspPanelOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(
                         CONF_REPEAT, default=self.opts.get(CONF_REPEAT, DEFAULT_REPEAT)
+                    ): selector.BooleanSelector(),
+                    vol.Required(
+                        CONF_DEBUG, default=self.opts.get(CONF_DEBUG, False)
                     ): selector.BooleanSelector(),
                 }
             ),

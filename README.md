@@ -8,8 +8,7 @@ firmware once; choose what the panel shows from Home Assistant.
 Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
 **BTC standing base** (SHT30 temperature and humidity).
 
-> Status: early (v0.3). Firmware, protocol and the page editor are done.
-> Building pages from a Lovelace dashboard is coming next.
+> Status: early (v0.4). Firmware, protocol, page editor and dashboard pages are done.
 
 ## How it works
 
@@ -35,10 +34,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v0.3.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v0.3.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v0.4.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v0.4.0
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v0.3.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v0.4.0
 
 api:
   encryption:
@@ -73,7 +72,17 @@ and restart.
 ### 3. Add the panel
 
 **Settings → Devices & services → Add integration → ESP Panel**, pick the
-ESPHome device, then open **Configure** to edit pages:
+ESPHome device, then choose where pages come from:
+
+- **Dashboard**: pick a dashboard; each view becomes a page (see the rules
+  below). Edit the dashboard and the panel follows within a second or two.
+- **Manual**: build pages in the integration's **Configure** dialog.
+
+You can switch later under **Configure → Page source**.
+
+### Manual pages
+
+Open **Configure** to edit pages:
 
 - **Add a page**: a title and up to six entities.
 - **Edit a page**: rename it, add rows, reorder or delete pages, and choose what
@@ -82,6 +91,27 @@ ESPHome device, then open **Configure** to edit pages:
 - **Button settings**: brightness step and whether holding keeps dimming.
 
 Choose **Save** to apply; the panel updates immediately.
+
+### Dashboard pages
+
+| Dashboard | Panel |
+|---|---|
+| Each view, in order | One page, titled with the view title |
+| View with `visible: false`, or a path starting with `_` | Skipped |
+| Sections views | Cards are read section by section |
+| Vertical/horizontal stack and grid cards | Their cards are read in order |
+| Entities card rows (`entity`, `name`, `icon`) | One row each |
+| Tile card, Button card with an `entity` | One row each |
+| Headings and all other cards | Ignored (turn on **Debug** in Button settings to see how many) |
+| More than 6 rows in a view | Continues on extra pages: "Home", "Home 2", … (up to 5 pages) |
+| B button | Toggles the first Tile/Button card's entity (or its `tap_action` entity) if toggleable, else the page's first toggleable row |
+| Hold A/C | Dims the page's first light |
+
+Only dashboards you have edited at least once work: an auto-generated
+Overview must be taken over (**Edit dashboard**) first. If a dashboard can't be
+read, the panel shows "Dashboard unavailable" and a repair issue explains why.
+Dashboards are read through an internal Home Assistant API; if a Home
+Assistant update breaks this, please open an issue.
 
 ## BTC standing base
 
@@ -97,6 +127,7 @@ revision is not supported.
 |---|---|
 | "Waiting for Home Assistant…" stays on screen | Add the ESP Panel integration for the device. Check that HA actions are allowed (above). |
 | Setup says `esphome.<node>_set_page` doesn't exist | The device isn't running the ESP Panel package yet, or hasn't reconnected. |
+| "Dashboard unavailable" | See **Settings → Repairs**. Pick another dashboard, or take over the auto-generated one. |
 | Buttons do nothing | Allow HA actions on the ESPHome entry. B needs a toggleable entity on the page; hold needs a light. |
 | Red unplugged icon in the title bar | The device lost its API connection. It keeps the last page until HA reconnects. |
 | Colours look inverted | Set `invert_colors: false` on the display (some panel revisions differ). |

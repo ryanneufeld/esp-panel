@@ -43,7 +43,7 @@ async def _editor(hass: HomeAssistant, panel: FakePanel, options: dict | None = 
 
 async def test_add_pages_rows_and_save(hass: HomeAssistant, fake_panel: FakePanel) -> None:
     ed = await _editor(hass, fake_panel)
-    assert ed.result["menu_options"] == ["add_page", "settings", "save"]
+    assert ed.result["menu_options"] == ["add_page", "source", "settings", "save"]
 
     await ed.menu("add_page")
     await ed.submit({"title": "Garage", "entities": ["light.garage", "binary_sensor.door"]})
@@ -155,7 +155,7 @@ async def test_page_targets_and_settings(hass: HomeAssistant, fake_panel: FakePa
     await ed.submit({"title": "Lounge", "hold_target": "light.b"})  # clear OK target
     await ed.menu("init")
     await ed.menu("settings")
-    await ed.submit({"brightness_step": 25, "repeat": False})
+    await ed.submit({"brightness_step": 25, "repeat": False, "debug": False})
     await ed.menu("save")
     page = ed.entry.options["pages"][0]
     assert page["title"] == "Lounge"

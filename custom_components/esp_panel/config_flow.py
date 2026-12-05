@@ -16,14 +16,17 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_DASHBOARD,
     CONF_DEVICE_ID,
     CONF_NODE_NAME,
     CONF_SOURCE,
     DOMAIN,
+    SOURCE_DASHBOARD,
     SOURCE_MANUAL,
 )
 from .esphome_link import ESPHOME_DOMAIN, EsphomeLink, async_get_link
-from .options_flow import EspPanelOptionsFlow
+from .options_flow import EspPanelOptionsFlow, dashboard_selector
+from .sources.dashboard import async_list_dashboards
 
 class EspPanelConfigFlow(ConfigFlow, domain=DOMAIN):
     """Add a panel: pick an ESPHome device running the ESP Panel package."""
@@ -32,6 +35,7 @@ class EspPanelConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._device_id: str | None = None
+        self._link: EsphomeLink | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -75,12 +79,46 @@ class EspPanelConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors={"base": "actions_not_allowed"},
                 description_placeholders=self._placeholders(link),
             )
+        self._link = link
+        return await self.async_step_source()
+
+    async def async_step_source(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose where the pages come from."""
+        return self.async_show_menu(step_id="source", menu_options=["manual", "dashboard"])
+
+    async def async_step_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pages are edited in the integration options."""
+        return self._create(SOURCE_MANUAL)
+
+    async def async_step_dashboard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pages come from a dashboard's views."""
+        if user_input is not None:
+            return self._create(SOURCE_DASHBOARD, {CONF_DASHBOARD: user_input[CONF_DASHBOARD]})
+        dashboards = async_list_dashboards(self.hass)
+        if not dashboards:
+            return self.async_abort(reason="no_dashboards")
+        return self.async_show_form(
+            step_id="dashboard",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_DASHBOARD): dashboard_selector(dashboards)}
+            ),
+        )
+
+    def _create(self, source: str, extra: dict[str, Any] | None = None) -> ConfigFlowResult:
+        assert self._link is not None
         return self.async_create_entry(
-            title=link.device_name,
+            title=self._link.device_name,
             data={
-                CONF_DEVICE_ID: self._device_id,
-                CONF_NODE_NAME: link.node_name,
-                CONF_SOURCE: SOURCE_MANUAL,
+                CONF_DEVICE_ID: self._link.device_id,
+                CONF_NODE_NAME: self._link.node_name,
+                CONF_SOURCE: source,
+                **(extra or {}),
             },
         )
 
