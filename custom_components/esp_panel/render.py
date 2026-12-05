@@ -174,6 +174,7 @@ def build_payload(
     rows: Sequence[dict[str, Any]],
     hints: dict[str, str | None] | None = None,
     notice: str | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> str:
     """Serialise a page, dropping rows until it fits the device's payload limit."""
     rows = list(rows[:MAX_ROWS])
@@ -185,6 +186,7 @@ def build_payload(
         "rows": rows,
         "hints": hints or {},
         "notice": notice,
+        **(extra or {}),
     }
     payload = json.dumps(page, ensure_ascii=False, separators=(",", ":"))
     while len(payload.encode()) > MAX_PAYLOAD_BYTES and page["rows"]:

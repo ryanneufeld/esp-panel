@@ -50,6 +50,9 @@ class PanelController:
         self.pages = pages
         self.page_index = 0
         self.online = True
+        # Pages the device can cache (from its ready event); 0 = HA does all paging.
+        self.device_cache = 0
+        self._dirty: set[int] = set()
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
@@ -61,7 +64,7 @@ class PanelController:
             _LOGGER,
             cooldown=PUSH_DEBOUNCE,
             immediate=False,
-            function=self.async_push,
+            function=self._async_flush,
         )
 
     # ------------------------------------------------------------------ setup
@@ -82,6 +85,7 @@ class PanelController:
         """Restore state, start listening and push the current page."""
         stored = await self._store.async_load() or {}
         self.page_index = int(stored.get("page_index", 0)) % len(self.pages)
+        self.device_cache = int(stored.get("device_cache", 0))
 
         self._unsubs.append(self.hass.bus.async_listen(EVENT_PANEL, self._handle_event))
 
@@ -101,9 +105,9 @@ class PanelController:
                 )
             )
 
-        self._subscribe_page()
+        self._subscribe()
         if self.online:
-            await self.async_push()
+            await self.async_push_all()
 
     async def async_stop(self) -> None:
         """Stop listening."""
@@ -124,6 +128,17 @@ class PanelController:
     def _notify(self) -> None:
         for listener in list(self._listeners):
             listener()
+
+    @property
+    def caching(self) -> bool:
+        """Whether the device holds every page and pages through them itself."""
+        return 0 < len(self.pages) <= self.device_cache
+
+    @callback
+    def _save(self) -> None:
+        self._store.async_delay_save(
+            lambda: {"page_index": self.page_index, "device_cache": self.device_cache}, 1
+        )
 
     @property
     def page_titles(self) -> list[str]:
@@ -161,9 +176,12 @@ class PanelController:
         if data.get("panel") != self.link.node_name:
             return
         if data.get("type") == "ready":
-            _LOGGER.debug("%s ready", self.link.node_name)
+            _LOGGER.debug("%s ready (%s)", self.link.node_name, data)
             self.online = True
-            self.hass.async_create_task(self.async_push(), eager_start=True)
+            self.hass.async_create_task(self._async_ready(data), eager_start=True)
+            return
+        if data.get("type") == "page":
+            self._handle_device_page(data.get("index"))
             return
         button, action = data.get("button"), data.get("action")
         if button and action:
@@ -209,32 +227,71 @@ class PanelController:
 
     # ------------------------------------------------------------------ pages
 
+    async def _async_ready(self, data: dict[str, Any]) -> None:
+        """Device (re)connected: learn its cache size and send it everything."""
+        try:
+            self.device_cache = max(0, int(data.get("cache") or 0))
+        except ValueError:
+            self.device_cache = 0
+        try:
+            shown = int(data.get("index") or "")
+        except ValueError:
+            shown = None
+        # Follow pages the device switched to while HA could not hear it.
+        if self.caching and shown is not None and 0 <= shown < len(self.pages):
+            self._set_index(shown)
+        self._save()
+        self._subscribe()
+        await self.async_push_all()
+
+    @callback
+    def _handle_device_page(self, raw: Any) -> None:
+        """The device already shows this page; just follow it."""
+        try:
+            index = int(raw)
+        except (TypeError, ValueError):
+            return
+        if not 0 <= index < len(self.pages):
+            return
+        if not self.caching:
+            # Device and HA disagree on the page list: take over again.
+            self.hass.async_create_task(self.async_set_page(index), eager_start=True)
+            return
+        self._set_index(index)
+
+    @callback
+    def _set_index(self, index: int) -> None:
+        if index == self.page_index:
+            return
+        self.page_index = index
+        self._save()
+        if not self.caching:
+            self._subscribe()
+        self._notify()
+
     async def async_set_page(self, index: int) -> None:
         """Switch page (wrapping), persist it and push immediately."""
-        new_index = index % len(self.pages)
-        if new_index != self.page_index:
-            self.page_index = new_index
-            self._store.async_delay_save(lambda: {"page_index": self.page_index}, 1)
-            self._subscribe_page()
-            self._notify()
+        self._set_index(index % len(self.pages))
         self._debouncer.async_cancel()
+        self._dirty.discard(self.page_index)
         await self.async_push()
 
     async def async_set_pages(self, pages: list[PageConfig]) -> None:
         """Replace the page list (e.g. options or dashboard changed)."""
         self.pages = pages
         self.page_index %= len(pages)
-        self._subscribe_page()
+        self._subscribe()
         self._notify()
-        await self.async_push()
+        await self.async_push_all()
 
     @callback
-    def _subscribe_page(self) -> None:
-        """Track only the entities on the current page."""
+    def _subscribe(self) -> None:
+        """Track entities on the current page, or on every page while caching."""
         if self._unsub_page:
             self._unsub_page()
             self._unsub_page = None
-        entity_ids = set(self.page.entity_ids)
+        pages = self.pages if self.caching else [self.page]
+        entity_ids = {e for p in pages for e in p.entity_ids}
         if entity_ids:
             self._unsub_page = async_track_state_change_event(
                 self.hass, entity_ids, self._handle_page_state
@@ -242,7 +299,23 @@ class PanelController:
 
     @callback
     def _handle_page_state(self, event: Event[EventStateChangedData]) -> None:
+        entity_id = event.data["entity_id"]
+        if self.caching:
+            self._dirty.update(i for i, p in enumerate(self.pages) if entity_id in p.entity_ids)
+        else:
+            self._dirty.add(self.page_index)
         self.hass.async_create_task(self._debouncer.async_call(), eager_start=True)
+
+    async def _async_flush(self) -> None:
+        """Send pages whose entities changed (debounced)."""
+        dirty, self._dirty = self._dirty, set()
+        if not self.caching:
+            await self.async_push()
+            return
+        # Current page last (see async_push_all).
+        for index in sorted(dirty, key=lambda i: i == self.page_index):
+            if index < len(self.pages):
+                await self._async_send(index)
 
     # ------------------------------------------------------------------ render + push
 
@@ -280,9 +353,11 @@ class PanelController:
             return int(p)
         return None
 
-    async def async_render(self) -> str:
-        """Render the current page to a protocol v1 payload."""
-        page = self.page
+    async def async_render(self, index: int | None = None) -> str:
+        """Render a page (default: the current one) to a protocol v1 payload."""
+        if index is None:
+            index = self.page_index
+        page = self.pages[index]
         translate = await self._async_translator(page)
         rows = [
             render_row(
@@ -301,17 +376,34 @@ class PanelController:
             "b": "Toggle" if page.resolved_ok_target() else None,
             "c": ">" if many else None,
         }
+        extra = {"cache": True, "show": index == self.page_index} if self.caching else None
         return build_payload(
             title=page.title,
-            index=self.page_index,
+            index=index,
             count=len(self.pages),
             rows=rows,
             hints=hints,
             notice=page.notice,
+            extra=extra,
         )
 
     async def async_push(self) -> None:
         """Send the current page to the device, unless it is offline."""
+        await self._async_send(self.page_index)
+
+    async def async_push_all(self) -> None:
+        """Send every page when the device caches, else just the current one.
+
+        The current page goes last: firmware that ignores "show" then still ends
+        up drawing the right page.
+        """
+        if self.caching:
+            for index in range(len(self.pages)):
+                if index != self.page_index:
+                    await self._async_send(index)
+        await self._async_send(self.page_index)
+
+    async def _async_send(self, index: int) -> None:
         if not self.online:
             _LOGGER.debug("%s offline; not pushing", self.link.node_name)
             return
@@ -319,7 +411,7 @@ class PanelController:
         if not self.hass.services.has_service(ESPHOME_DOMAIN, service):
             _LOGGER.debug("esphome.%s not registered yet", service)
             return
-        payload = await self.async_render()
+        payload = await self.async_render(index)
         try:
             await self.hass.services.async_call(
                 ESPHOME_DOMAIN, service, {"payload": payload}, blocking=True

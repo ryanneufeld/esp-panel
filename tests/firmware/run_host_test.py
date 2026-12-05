@@ -125,7 +125,7 @@ async def run(out: Path) -> int:
     # ready ---------------------------------------------------------------
     await asyncio.sleep(1.5)
     check(
-        {"v": "1", "panel": PANEL, "type": "ready"} in events,
+        {"v": "1", "panel": PANEL, "type": "ready", "cache": "12", "index": ""} in events,
         f"ready event after connect (got {events})",
     )
     await snap("01-waiting")
@@ -179,6 +179,36 @@ async def run(out: Path) -> int:
         sample == {"v": "1", "panel": PANEL, "button": "C", "action": "hold"},
         f"event payload shape (got {sample})",
     )
+
+    # device-side paging ----------------------------------------------------
+    def page(i: int, show: bool) -> str:
+        return json.dumps({
+            "v": 1, "title": f"Cached {i}", "index": i, "count": 3, "cache": True, "show": show,
+            "rows": [{"label": "Page", "value": str(i + 1)}], "hints": {"a": "<", "c": ">"},
+        })
+
+    for i in (0, 1, 2):
+        await call("set_page", payload=page(i, i == 0))
+    await snap("07-cached-0")
+    events.clear()
+    await call("sim_button", btn="C", pressed=True)
+    await asyncio.sleep(0.15)
+    await call("sim_button", btn="C", pressed=False)
+    await asyncio.sleep(0.4)
+    check(events == [{"v": "1", "panel": PANEL, "type": "page", "index": "1"}],
+          f"C click with full cache -> local page event (got {events})")
+    await snap("08-cached-1-local")
+    got = await press("A", 0.15)
+    got = [e for e in events if e.get("type") == "page"]
+    check(got == [{"v": "1", "panel": PANEL, "type": "page", "index": "0"}], f"A click -> page 0 (got {got})")
+    got = await press("A", 0.15)
+    got = [e for e in events if e.get("type") == "page"]
+    check(got == [{"v": "1", "panel": PANEL, "type": "page", "index": "2"}], f"A click wraps -> page 2 (got {got})")
+
+    # HA stops caching: clicks go back to HA
+    await call("set_page", payload=json.dumps({**PAGE_FULL, "future_field": None}))
+    got = await press("C", 0.15)
+    check(got == ["click"], f"no cache -> C click goes to HA (got {got})")
 
     await cli.disconnect()
     print(f"\nSnapshots in {out}")

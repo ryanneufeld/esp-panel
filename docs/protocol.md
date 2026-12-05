@@ -41,6 +41,22 @@ become underscores (`garage-panel` → `esphome.garage_panel_set_page`).
 | `rows[].icon` | string? | `bulb`, `door`, `lock`, `temp`, `fan`, `none`. Unknown = no icon |
 | `hints` | object? | `a`, `b`, `c` footer labels over the buttons. Missing/null = nothing |
 | `notice` | string? | One-line banner under the title bar |
+| `cache` | bool? | HA keeps every page on the device (device-side paging, below). Default `false` |
+| `show` | bool? | Draw this page now. `false` = only store it in the page cache. Default `true` |
+
+### Device-side paging
+
+For instant A/C page changes, the device can hold every page:
+
+1. The `ready` event reports `cache`, how many pages the device can store (`ep_cache_pages`, default 12).
+2. If the panel has at most that many pages, HA sends **every** page with `"cache": true`.
+   Only the current page has `"show": true`; HA sends it last.
+3. On an A/C click the device draws the next or previous cached page itself and sends
+   `{type: "page", index}` instead of a `click`. HA follows without sending anything back.
+4. When an entity changes, HA resends only the pages that show it (`show: false` unless current).
+5. Any `set_page` without `"cache": true` clears the cache, and clicks go to HA again.
+   Older firmware ignores the extra fields, and older integrations never set `cache`,
+   so both mixes keep working.
 
 ### `show_message(title: string, body: string, seconds: int)`
 
@@ -57,7 +73,8 @@ entity, which is usually the better way to control it.
 ESPHome event data values are always strings; the integration casts them.
 
 ```json
-{ "v": "1", "panel": "garage-panel", "type": "ready" }
+{ "v": "1", "panel": "garage-panel", "type": "ready", "cache": "12", "index": "" }
+{ "v": "1", "panel": "garage-panel", "type": "page", "index": "1" }
 { "v": "1", "panel": "garage-panel", "button": "A", "action": "click" }
 ```
 
@@ -65,7 +82,9 @@ ESPHome event data values are always strings; the integration casts them.
 |---|---|
 | `v` | `"1"` |
 | `panel` | ESPHome node name (`${name}` substitution) |
-| `type` | `ready`: sent 1 s after an API client connects, then every 10 s (`ep_ready_retry`) until a valid `set_page` arrives. HA answers with `set_page` |
+| `type` | `ready`: sent 1 s after an API client connects, then every 10 s (`ep_ready_retry`) until a valid `set_page` arrives. HA answers with `set_page`. `page`: the device switched page itself (device-side paging) |
+| `cache` | With `ready`: pages the device can cache, e.g. `"12"` |
+| `index` | With `ready`: page shown before the reconnect, or `""` after boot. With `page`: the new page index |
 | `button` | `A`, `B`, `C`. Reserved: `TOUCH` with `x`/`y` |
 | `action` | `click`: press shorter than 400 ms, sent on release. `hold`: once, 500 ms after press. `repeat`: every 300 ms while still held after `hold`. `release`: on release after a `hold` |
 

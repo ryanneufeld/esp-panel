@@ -41,6 +41,8 @@ substitutions:
   ep_click_max: "400ms"
   ep_hold_delay: "500ms"
   ep_repeat_interval: "300ms"
+  # Pages kept on the device for instant A/C paging (each up to 2 KB of RAM)
+  ep_cache_pages: "12"
   # How often to resend "ready" while connected but no page has arrived yet
   ep_ready_retry: "10s"
 
@@ -64,46 +66,25 @@ api:
         - lambda: |-
             if (payload.size() > 2048)
               ESP_LOGW("esp_panel", "set_page payload is %u bytes (limit 2048)", (unsigned) payload.size());
-            bool ok = json::parse_json(payload, [](JsonObject root) -> bool {
-              if (root["v"].as<int>() != 1) {
-                ESP_LOGW("esp_panel", "set_page: unsupported protocol version");
-                return false;
-              }
-              id(pg_title) = root["title"] | "";
-              id(pg_index) = root["index"] | 0;
-              id(pg_count) = root["count"] | 0;
-              id(pg_notice) = root["notice"] | "";
-              JsonObject hints = root["hints"];
-              id(pg_hints)[0] = hints["a"] | "";
-              id(pg_hints)[1] = hints["b"] | "";
-              id(pg_hints)[2] = hints["c"] | "";
-              auto &rows = id(pg_rows);
-              auto &levels = id(pg_levels);
-              rows.clear();
-              levels.clear();
-              JsonArray rows_in = root["rows"];
-              for (JsonObject r : rows_in) {
-                if (rows.size() >= ${ep_max_rows}) break;
-                rows.push_back({
-                  std::string(r["label"] | ""),
-                  std::string(r["value"] | ""),
-                  std::string(r["unit"] | ""),
-                  std::string(r["color"] | ""),
-                  std::string(r["icon"] | ""),
-                });
-                levels.push_back(r["level"].is<int>() ? std::clamp<int>(r["level"].as<int>(), 0, 100) : -1);
-              }
-              return true;
-            });
-            if (ok) {
-              id(has_page) = true;
-              id(ready_acked) = true;
-              ESP_LOGD("esp_panel", "page %d/%d '%s' (%u rows)", id(pg_index) + 1, id(pg_count),
-                       id(pg_title).c_str(), (unsigned) id(pg_rows).size());
-            } else {
-              ESP_LOGW("esp_panel", "set_page: could not parse payload");
+            JsonDocument doc = json::parse_json(payload);
+            if (doc.isNull() || doc["v"].as<int>() != 1) {
+              ESP_LOGW("esp_panel", "set_page: invalid payload or unsupported protocol version");
+              return;
             }
-        - component.update: disp
+            id(ready_acked) = true;
+            const int index = doc["index"] | 0;
+            const int count = doc["count"] | 0;
+            const bool show = doc["show"] | true;
+            // HA opts in to device-side paging by sending "cache": true.
+            id(ha_caches) = doc["cache"] | false;
+            auto &cache = id(page_cache);
+            if (id(ha_caches) && count > 0 && count <= ${ep_cache_pages} && index >= 0 && index < count) {
+              cache.resize(count);
+              cache[index] = payload;
+            } else {
+              cache.clear();
+            }
+            if (show) id(apply_page).execute(payload);
 
     - action: show_message
       variables:
@@ -175,6 +156,12 @@ globals:
   - id: msg_seconds
     type: int
     initial_value: "5"
+  # Device-side paging: raw set_page payloads by page index, valid while HA sends "cache": true
+  - id: page_cache
+    type: std::vector<std::string>
+  - id: ha_caches
+    type: bool
+    initial_value: "false"
   # Bit 0 = A, 1 = B, 2 = C: set once a hold has fired, so release follows
   - id: held_mask
     type: int
@@ -193,6 +180,9 @@ script:
             v: "1"
             panel: ${name}
             type: ready
+            cache: "${ep_cache_pages}"
+            # Page shown before a reconnect, so HA can follow local paging
+            index: !lambda 'return id(has_page) ? to_string(id(pg_index)) : std::string("");'
 
   - id: message_timeout
     mode: restart
@@ -233,6 +223,82 @@ script:
     parameters: { btn: string }
     then: *hold_body
 
+  # Parse a set_page payload into the display globals and redraw.
+  - id: apply_page
+    mode: queued
+    max_runs: 4
+    parameters:
+      payload: string
+    then:
+      - lambda: |-
+          bool ok = json::parse_json(payload, [](JsonObject root) -> bool {
+            id(pg_title) = root["title"] | "";
+            id(pg_index) = root["index"] | 0;
+            id(pg_count) = root["count"] | 0;
+            id(pg_notice) = root["notice"] | "";
+            JsonObject hints = root["hints"];
+            id(pg_hints)[0] = hints["a"] | "";
+            id(pg_hints)[1] = hints["b"] | "";
+            id(pg_hints)[2] = hints["c"] | "";
+            auto &rows = id(pg_rows);
+            auto &levels = id(pg_levels);
+            rows.clear();
+            levels.clear();
+            JsonArray rows_in = root["rows"];
+            for (JsonObject r : rows_in) {
+              if (rows.size() >= ${ep_max_rows}) break;
+              rows.push_back({
+                std::string(r["label"] | ""),
+                std::string(r["value"] | ""),
+                std::string(r["unit"] | ""),
+                std::string(r["color"] | ""),
+                std::string(r["icon"] | ""),
+              });
+              levels.push_back(r["level"].is<int>() ? std::clamp<int>(r["level"].as<int>(), 0, 100) : -1);
+            }
+            return true;
+          });
+          if (ok) {
+            id(has_page) = true;
+            ESP_LOGD("esp_panel", "page %d/%d '%s' (%u rows)", id(pg_index) + 1, id(pg_count),
+                     id(pg_title).c_str(), (unsigned) id(pg_rows).size());
+          } else {
+            ESP_LOGW("esp_panel", "set_page: could not parse payload");
+          }
+      - component.update: disp
+
+  # A/C click: switch page locally when every page is cached, else let HA do it.
+  - id: page_click
+    mode: queued
+    max_runs: 10
+    parameters: { btn: string }
+    then:
+      - lambda: |-
+          const int count = id(pg_count);
+          const auto &cache = id(page_cache);
+          if (id(ha_caches) && id(has_page) && count > 1 && cache.size() == (size_t) count) {
+            const int target = (id(pg_index) + (btn == "A" ? count - 1 : 1)) % count;
+            if (!cache[target].empty()) {
+              id(apply_page).execute(cache[target]);
+              id(fire_page).execute(target);
+              return;
+            }
+          }
+          id(fire_button).execute(btn, std::string("click"));
+
+  - id: fire_page
+    mode: queued
+    max_runs: 10
+    parameters: { index: int }
+    then:
+      - homeassistant.event:
+          event: esphome.esp_panel
+          data:
+            v: "1"
+            panel: ${name}
+            type: page
+            index: !lambda return to_string(index);
+
   - id: fire_button
     mode: queued
     max_runs: 10
@@ -268,7 +334,7 @@ binary_sensor:
     on_click:
       max_length: ${ep_click_max}
       then:
-        - script.execute: { id: fire_button, button: "A", action: click }
+        - script.execute: { id: page_click, btn: "A" }
     on_press:
       - script.execute: { id: hold_a, btn: "A" }
     on_release:
@@ -286,7 +352,7 @@ binary_sensor:
     on_click:
       max_length: ${ep_click_max}
       then:
-        - script.execute: { id: fire_button, button: "C", action: click }
+        - script.execute: { id: page_click, btn: "C" }
     on_press:
       - script.execute: { id: hold_c, btn: "C" }
     on_release:
