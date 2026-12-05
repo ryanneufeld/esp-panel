@@ -8,7 +8,7 @@ firmware once; choose what the panel shows from Home Assistant.
 Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
 **BTC standing base** (SHT30 temperature and humidity).
 
-> Status: early (v0.4). Firmware, protocol, page editor and dashboard pages are done.
+> Status: v1.0. Protocol v1 is stable.
 
 ## How it works
 
@@ -26,7 +26,16 @@ Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
 
 ### 1. Flash the panel
 
-In ESPHome, create a device from [`esphome/example-device.yaml`](esphome/example-device.yaml):
+**Prebuilt firmware (no ESPHome setup needed):** download
+`esp-panel-m5stack-basic.factory.bin` from the
+[latest release](https://github.com/ryanneufeld/esp-panel/releases/latest),
+connect the panel over USB and install it with
+[web.esphome.io](https://web.esphome.io) (**Connect → Install**), which also
+sets up Wi-Fi. Without USB Wi-Fi setup, join the `esp-panel-xxxxxx` hotspot and
+enter your Wi-Fi details there. Home Assistant then discovers the panel. To
+customise it later, **Adopt** it in ESPHome Device Builder.
+
+**Or build it yourself:** in ESPHome, create a device from [`esphome/example-device.yaml`](esphome/example-device.yaml):
 
 ```yaml
 substitutions:
@@ -34,10 +43,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v0.4.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v0.4.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v1.0.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v1.0.0
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v0.4.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v1.0.0
 
 api:
   encryption:
@@ -112,6 +121,33 @@ Overview must be taken over (**Edit dashboard**) first. If a dashboard can't be
 read, the panel shows "Dashboard unavailable" and a repair issue explains why.
 Dashboards are read through an internal Home Assistant API; if a Home
 Assistant update breaks this, please open an issue.
+
+## Entities and services
+
+Each panel gets a small device (shown under its ESPHome device) with:
+
+- `sensor.<panel>_page`: title of the current page; attributes `index`
+  (from 0), `count` and `pages` (all titles).
+- `select.<panel>_go_to_page`: pick a page from the UI or an automation.
+
+Services:
+
+| Service | Fields | What it does |
+|---|---|---|
+| `esp_panel.goto_page` | `panel`, `index` *or* `title` | Switch page |
+| `esp_panel.show_message` | `panel`, `title`, `body`, `seconds` | Full-screen message, then back to the page |
+| `esp_panel.refresh` | `panel` | Send the current page again |
+
+```yaml
+# Flash a message when the doorbell rings
+actions:
+  - action: esp_panel.show_message
+    data:
+      panel: <ESP Panel config entry>   # pick it in the UI editor
+      title: Doorbell
+      body: Someone is at the front door.
+      seconds: 10
+```
 
 ## BTC standing base
 

@@ -1,0 +1,31 @@
+# Prebuilt firmware for the M5Stack Basic, attached to each GitHub release.
+# No secrets: Wi-Fi is set up over USB (Improv, e.g. web.esphome.io) or the
+# fallback hotspot, and Home Assistant provisions the API key when it adopts
+# the device. Built by .github/workflows/release.yml.
+substitutions:
+  name: esp-panel
+  friendly_name: ESP Panel
+
+esphome:
+  name_add_mac_suffix: true
+
+packages:
+  esp_panel: !include ../esp_panel.yaml
+  board: !include ../boards/m5stack-basic.yaml
+
+api:
+  encryption: {}
+
+ota:
+  - platform: esphome
+
+wifi:
+  ap: {}
+
+captive_portal:
+
+improv_serial:
+
+dashboard_import:
+  package_import_url: github://ryanneufeld/esp-panel/esphome/adopt-m5stack-basic.yaml@main
+  import_full_config: false

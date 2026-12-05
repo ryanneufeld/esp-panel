@@ -181,5 +181,94 @@
       "title": "ESP Panel can't read its dashboard",
       "description": "The panel **{panel}** uses the dashboard `{dashboard}`, which could not be read: {error}\n\nPick another dashboard in the ESP Panel options, or restore the dashboard. If this started after a Home Assistant update, please report it: ESP Panel reads dashboards through an internal API."
     }
+  },
+  "entity": {
+    "sensor": {
+      "page": {
+        "name": "Page",
+        "state_attributes": {
+          "index": {
+            "name": "Index"
+          },
+          "count": {
+            "name": "Count"
+          },
+          "pages": {
+            "name": "Pages"
+          }
+        }
+      }
+    },
+    "select": {
+      "page_select": {
+        "name": "Go to page"
+      }
+    }
+  },
+  "services": {
+    "show_message": {
+      "name": "Show message",
+      "description": "Shows a full-screen message on a panel, then returns to the page.",
+      "fields": {
+        "panel": {
+          "name": "Panel",
+          "description": "The ESP Panel to act on."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Heading of the message."
+        },
+        "body": {
+          "name": "Body",
+          "description": "Message text. Long text wraps."
+        },
+        "seconds": {
+          "name": "Seconds",
+          "description": "How long to show the message."
+        }
+      }
+    },
+    "goto_page": {
+      "name": "Go to page",
+      "description": "Switches a panel to a page, by number or by title.",
+      "fields": {
+        "panel": {
+          "name": "Panel",
+          "description": "The ESP Panel to act on."
+        },
+        "index": {
+          "name": "Index",
+          "description": "Page number, starting at 0."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Page title (case-insensitive). Use instead of index."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Refresh",
+      "description": "Sends the current page to the panel again.",
+      "fields": {
+        "panel": {
+          "name": "Panel",
+          "description": "The ESP Panel to act on."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_panel": {
+      "message": "That is not an ESP Panel."
+    },
+    "panel_not_loaded": {
+      "message": "The panel {panel} is not loaded."
+    },
+    "unknown_page": {
+      "message": "The panel has no page {page}."
+    },
+    "panel_offline": {
+      "message": "Could not reach the panel {panel}. Is it online?"
+    }
   }
 }

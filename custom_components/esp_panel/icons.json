@@ -1,0 +1,11 @@
+{
+  "entity": {
+    "sensor": { "page": { "default": "mdi:book-open-page-variant" } },
+    "select": { "page_select": { "default": "mdi:book-open-page-variant" } }
+  },
+  "services": {
+    "show_message": { "service": "mdi:message-alert" },
+    "goto_page": { "service": "mdi:page-next" },
+    "refresh": { "service": "mdi:refresh" }
+  }
+}

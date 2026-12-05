@@ -1,0 +1,51 @@
+show_message:
+  fields:
+    panel:
+      required: true
+      selector:
+        config_entry:
+          integration: esp_panel
+    title:
+      required: true
+      example: Doorbell
+      selector:
+        text:
+    body:
+      example: Someone is at the front door.
+      selector:
+        text:
+          multiline: true
+    seconds:
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 3600
+          unit_of_measurement: s
+
+goto_page:
+  fields:
+    panel:
+      required: true
+      selector:
+        config_entry:
+          integration: esp_panel
+    index:
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: box
+    title:
+      example: Garage
+      selector:
+        text:
+
+refresh:
+  fields:
+    panel:
+      required: true
+      selector:
+        config_entry:
+          integration: esp_panel

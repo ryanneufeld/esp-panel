@@ -54,6 +54,7 @@ class PanelController:
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
         self._unsubs: list[Callable[[], None]] = []
+        self._listeners: list[Callable[[], None]] = []
         self._unsub_page: Callable[[], None] | None = None
         self._debouncer = Debouncer(
             hass,
@@ -112,6 +113,37 @@ class PanelController:
             self._unsub_page = None
         while self._unsubs:
             self._unsubs.pop()()
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call `listener` when the page or the page list changes."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    @property
+    def page_titles(self) -> list[str]:
+        return [p.title for p in self.pages]
+
+    def find_page(self, title: str) -> int | None:
+        """Index of the first page with this title (case-insensitive)."""
+        wanted = title.strip().casefold()
+        return next(
+            (i for i, p in enumerate(self.pages) if p.title.strip().casefold() == wanted), None
+        )
+
+    async def async_show_message(self, title: str, body: str, seconds: int) -> None:
+        """Full-screen message on the device."""
+        await self.hass.services.async_call(
+            ESPHOME_DOMAIN,
+            self.link.service("show_message"),
+            {"title": title, "body": body, "seconds": seconds},
+            blocking=True,
+        )
 
     # ------------------------------------------------------------------ events
 
@@ -184,6 +216,7 @@ class PanelController:
             self.page_index = new_index
             self._store.async_delay_save(lambda: {"page_index": self.page_index}, 1)
             self._subscribe_page()
+            self._notify()
         self._debouncer.async_cancel()
         await self.async_push()
 
@@ -192,6 +225,7 @@ class PanelController:
         self.pages = pages
         self.page_index %= len(pages)
         self._subscribe_page()
+        self._notify()
         await self.async_push()
 
     @callback

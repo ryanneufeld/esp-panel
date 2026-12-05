@@ -14,3 +14,4 @@ tests/firmware/snapshots/
 .ha.env
 dist/
 .venv-ha/
+esphome/firmware/.esphome/
