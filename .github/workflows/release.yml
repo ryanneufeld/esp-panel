@@ -49,14 +49,17 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags, for the version shown on manual runs
       - uses: actions/download-artifact@v4
         with:
           name: firmware
           path: dist
       - name: Build site
         env:
-          VERSION: ${{ github.event.release.tag_name || github.sha }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
+          VERSION="${TAG:-$(git describe --tags --always)}"
           mkdir _site
           cp web/index.html docs/images/icon.svg docs/images/menu.png docs/images/submenu.png _site/
           cp dist/esp-panel-m5stack-basic.factory.bin _site/
