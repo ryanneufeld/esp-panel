@@ -5,9 +5,13 @@ the firmware once; choose what the panel shows from Home Assistant.
 
 ![Home menu](docs/images/menu.png) ![Submenu with Back tile](docs/images/submenu.png)
 
-Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
-**BTC standing base** (SHT30 temperature and humidity). Experimental:
-**M5Stack Core2** with touch (see [Touch boards](#touch-boards-experimental-untested-on-hardware)).
+Supported hardware:
+
+| Product | Status |
+|---|---|
+| [M5Stack Basic Core V2.7](https://shop.m5stack.com/products/esp32-basic-core-lot-development-kit-v2-7) | Supported, tested daily (V2.6 works too) |
+| [BTC Standing Base with SHT30](https://shop.m5stack.com/products/btc-standing-base-for-m5-core-with-sht30) | Supported: temperature and humidity in the title bar |
+| [M5Stack Core2 v1.3](https://shop.m5stack.com/products/m5stack-core2-esp32-iot-development-kit-v1-3) / [V1.1](https://shop.m5stack.com/products/m5stack-core2-esp32-iot-development-kit-v1-1) | Experimental, with touch; untested on hardware (see [Touch boards](#touch-boards-experimental-untested-on-hardware)) |
 
 > Status: v2.0. Protocol v2 (tile menus). Firmware and integration must both
 > be 2.x; see [Upgrading from 1.x](#upgrading-from-1x).
