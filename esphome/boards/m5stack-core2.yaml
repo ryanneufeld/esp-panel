@@ -210,16 +210,5 @@ binary_sensor:
     name: Button C
 
 substitutions:
-  # Same 320x240 layout as the Basic.
+  # Same 320x240 screen as the Basic.
   ep_width: "320"
-  ep_title_h: "36"
-  ep_row_y0: "56"
-  ep_row_h: "28"
-  ep_max_rows: "6"
-  ep_footer_y: "230"
-  ep_hint_a_x: "68"
-  ep_hint_b_x: "160"
-  ep_hint_c_x: "252"
-  ep_bar_x: "182"
-  ep_bar_w: "70"
-  ep_notice_h: "20"

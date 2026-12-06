@@ -9,10 +9,11 @@ from homeassistant.core import State
 from custom_components.esp_panel.render import (
     build_payload,
     format_value,
-    render_row,
+    render_tile,
     state_color,
     state_icon,
     state_level,
+    tile_action,
     truncate,
 )
 
@@ -25,10 +26,11 @@ def test_truncate() -> None:
 
 def test_value_unavailable_is_dash_and_muted() -> None:
     s = State("sensor.t", "unavailable", {"unit_of_measurement": "°C"})
-    row = render_row(s)
-    assert row["value"] == "—"
-    assert row["color"] == "muted"
-    assert "unit" not in row
+    tile = render_tile(s)
+    assert tile["value"] == "—"
+    assert tile["color"] == "muted"
+    assert "unit" not in tile
+    assert "act" not in tile
 
 
 def test_value_translation_then_title_case() -> None:
@@ -74,28 +76,46 @@ def test_levels() -> None:
 
 def test_icons() -> None:
     assert state_icon(State("light.l", "on")) == "bulb"
-    assert state_icon(State("binary_sensor.d", "on", {"device_class": "garage_door"})) == "door"
+    assert state_icon(State("binary_sensor.d", "on", {"device_class": "garage_door"})) == "garage"
+    assert state_icon(State("binary_sensor.d", "on", {"device_class": "door"})) == "door"
+    assert state_icon(State("cover.c", "open", {"device_class": "blind"})) == "blinds"
     assert state_icon(State("sensor.t", "1", {"device_class": "temperature"})) == "temp"
+    assert state_icon(State("sensor.h", "1", {"device_class": "humidity"})) == "humidity"
     assert state_icon(State("lock.l", "locked")) == "lock"
-    assert state_icon(State("switch.s", "on")) is None
+    assert state_icon(State("lock.l", "unlocked")) == "unlock"
+    assert state_icon(State("switch.s", "on")) == "power"
+    assert state_icon(State("switch.s", "on", {"device_class": "outlet"})) == "plug"
+    assert state_icon(State("script.s", "off")) == "play"
+    assert state_icon(State("sensor.x", "1")) is None
 
 
-def test_row_overrides_and_missing_state() -> None:
+def test_tile_actions() -> None:
+    assert tile_action(State("light.l", "on")) == ("Toggle", "homeassistant", "toggle")
+    assert tile_action(State("scene.s", "unknown"))[0] == "Run"
+    assert tile_action(State("button.b", "unknown"))[1:] == ("button", "press")
+    assert tile_action(State("lock.l", "unlocked")) == ("Lock", "lock", "lock")
+    assert tile_action(State("lock.l", "locked")) is None
+    assert tile_action(State("sensor.t", "1")) is None
+    assert tile_action(State("light.l", "unavailable")) is None
+    assert tile_action(None) is None
+
+
+def test_tile_overrides_and_missing_state() -> None:
     s = State("light.kitchen", "on", {"friendly_name": "Kitchen ceiling light"})
-    row = render_row(s, label="Kitchen", icon="none")
-    assert row["label"] == "Kitchen"
-    assert "icon" not in row
-    missing = render_row(None, entity_id="light.gone")
-    assert missing == {"label": "light.gone", "value": "—", "color": "muted"}
+    tile = render_tile(s, label="Kitchen", icon="none")
+    assert tile["label"] == "Kitchen"
+    assert "icon" not in tile
+    assert (tile["id"], tile["act"]) == ("light.kitchen", "Toggle")
+    missing = render_tile(None, entity_id="light.gone")
+    assert missing == {"label": "light.gone", "value": "—", "color": "muted", "id": "light.gone"}
 
 
 def test_payload_limits() -> None:
-    rows = [{"label": f"Row {i}", "value": "x" * 10} for i in range(10)]
-    page = json.loads(build_payload(title="T" * 40, index=0, count=1, rows=rows))
-    assert page["v"] == 1
-    assert len(page["title"]) == 24
-    assert len(page["rows"]) == 6
-    big = [{"label": "L" * 14, "value": "é" * 10, "unit": "u" * 300} for _ in range(6)]
-    payload = build_payload(title="Big", index=0, count=1, rows=big)
+    screen = json.loads(build_payload(screen_id=3, count=5, title="T" * 40, tiles=[]))
+    assert (screen["v"], screen["id"], screen["count"]) == (2, 3, 5)
+    assert (screen["prev"], screen["next"], screen["up"]) == (3, 3, -1)
+    assert len(screen["title"]) == 32
+    big = [{"label": "L" * 32, "value": "é" * 16, "unit": "u" * 300} for _ in range(9)]
+    payload = build_payload(screen_id=0, count=1, title="Big", tiles=big)
     assert len(payload.encode()) <= 2048
-    assert json.loads(payload)["rows"]
+    assert json.loads(payload)["tiles"]

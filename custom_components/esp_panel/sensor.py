@@ -1,4 +1,4 @@
-"""Current page sensor."""
+"""Current menu sensor."""
 
 from __future__ import annotations
 
@@ -21,16 +21,20 @@ async def async_setup_entry(
 
 
 class PageSensor(PanelEntity, SensorEntity):
-    """Title of the page the panel shows."""
+    """Title of the menu the panel shows."""
 
     @property
     def native_value(self) -> str:
-        return self.controller.page.title
+        return self.controller.screen.menu.title
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        screen = self.controller.screen
         return {
-            "index": self.controller.page_index,
-            "count": len(self.controller.pages),
-            "pages": self.controller.page_titles,
+            "index": self.controller.menu_index,
+            "count": len(self.controller.menus),
+            "pages": self.controller.menu_titles,
+            "screen": screen.id,
+            "page": screen.page,
+            "page_count": screen.pages,
         }

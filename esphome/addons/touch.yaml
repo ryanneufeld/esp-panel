@@ -1,7 +1,7 @@
 # ESP Panel add-on: touch input (board-agnostic). EXPERIMENTAL.
 #
-# Turns touches into protocol v1 events. The board file wires its touchscreen
-# to the `touch_input` script; this file never references a touchscreen or pins.
+# The board file wires its touchscreen to the `touch_input` script; this file
+# never references a touchscreen or pins.
 #
 #   script.execute: { id: touch_input, x: <px>, y: <px>, pressed: true|false }
 #
@@ -10,42 +10,25 @@
 # ignored: the target chosen on press is used.
 #
 # What a touch does (decided on press, kept until release):
-#   y >= ep_touch_footer_top, or below the screen
-#                        -> footer zone A / B / C by thirds of the width. Presses
-#                           the template binary sensor btn_a / btn_b / btn_c, so
-#                           the core's click / hold / repeat / release logic runs
-#                           unchanged.
-#   a page row           -> {button: TOUCH, action: click|hold, row: <rows[].id or
-#                           row index>, x, y}. click: released within ep_click_max.
-#                           hold: once, ep_hold_delay after the press. No repeat
-#                           or release events for rows.
-#   anything else        -> ignored: title bar, notice banner, gaps, empty rows,
-#                           and the whole screen while a show_message overlay is
-#                           up or before the first page arrives.
+#   footer strip (y >= height - ep_footer_h), or below the screen
+#                -> zone A / B / C by thirds of the width. Presses the template
+#                   binary sensor btn_a / btn_b / btn_c, so the core's click /
+#                   hold / repeat / release logic runs unchanged.
+#   a tile       -> focus it on press; released within ep_click_max: activate
+#                   it, like B (open a menu, go back, or a `press` event).
+#   anything else-> ignored: title bar, gaps, empty grid cells, and the whole
+#                   screen except the footer while a message is up or no
+#                   screen is shown.
 #
 # Requires the core package (esp_panel.yaml) and a board whose btn_a/b/c are
 # template binary sensors (boards/m5stack-core2.yaml). List order:
 # esp_panel, touch, board.
 
-substitutions:
-  # Footer strip (hint labels) starts here; rows end above it (last row band
-  # ends at y 210, or 213 with a notice, on the 320x240 layout).
-  ep_touch_footer_top: "216"
-
 globals:
-  # -1 = not touching, -2 = touching an ignored area, 0..5 = row, 100..102 = zone A..C
+  # -1 = not touching, -2 = touching an ignored area, 0.. = tile, 100..102 = zone A..C
   - id: touch_target
     type: int
     initial_value: "-1"
-  - id: touch_x
-    type: int
-    initial_value: "0"
-  - id: touch_y
-    type: int
-    initial_value: "0"
-  - id: touch_held
-    type: bool
-    initial_value: "false"
 
 script:
   # The single entry point for touch hardware and the host test (sim_touch).
@@ -64,88 +47,44 @@ script:
             id(touch_target) = -1;
             if (t >= 100) {
               zones[t - 100]->publish_state(false);
-            } else if (t >= 0) {
-              const bool click = id(touch_click_window).is_running() && !id(touch_held);
-              id(touch_hold).stop();
+            } else if (t >= 0 && id(touch_click_window).is_running()) {
               id(touch_click_window).stop();
-              if (click) {
-                const auto &ids = id(pg_row_ids);
-                std::string row = t < (int) ids.size() && !ids[t].empty() ? ids[t] : to_string(t);
-                id(fire_touch).execute(std::string("click"), row, id(touch_x), id(touch_y));
-              }
+              if (t == id(focus)) id(activate).execute();
             }
             return;
           }
           if (id(touch_target) != -1) return;  // already down (second finger)
 
-          // Hit test. Row geometry mirrors the drawing lambda in esp_panel.yaml.
+          // Hit test. Grid geometry mirrors the drawing lambda in esp_panel.yaml.
           const int W = ${ep_width};
           const int H = id(disp).get_height();
+          const int TH = ${ep_title_h}, FH = ${ep_footer_h}, GAP = ${ep_tile_gap};
+          const int COLS = ${ep_tile_cols}, ROWS = ${ep_tile_rows};
           int target = -2;
-          if (y >= H || y >= ${ep_touch_footer_top}) {
+          if (y >= H - FH) {
             target = 100 + std::clamp(x * 3 / W, 0, 2);
-          } else if (id(has_page) && !id(msg_active) && y >= ${ep_title_h}) {
-            int y0 = ${ep_row_y0};
-            int step = ${ep_row_h};
-            if (!id(pg_notice).empty()) {
-              y0 += ${ep_notice_h} - (${ep_row_y0} - ${ep_title_h} - ${ep_row_h} / 2);
-              const int last_y = ${ep_footer_y} - ${ep_row_h};
-              if (${ep_max_rows} > 1)
-                step = std::min(step, (last_y - y0) / (${ep_max_rows} - 1));
-            }
-            const int top = y0 - step / 2;
-            if (y >= top) {
-              const int i = (y - top) / step;
-              if (i < (int) id(pg_rows).size()) target = i;
-            }
+          } else if (id(has_screen) && !id(msg_active) && y >= TH + GAP) {
+            const int tw = (W - GAP * (COLS + 1)) / COLS;
+            const int th = (H - TH - FH - GAP * (ROWS + 1)) / ROWS;
+            const int cx = (x - GAP) / (tw + GAP), cy = (y - TH - GAP) / (th + GAP);
+            const int in_x = (x - GAP) % (tw + GAP), in_y = (y - TH - GAP) % (th + GAP);
+            const int i = cy * COLS + cx;
+            if (x >= GAP && cx < COLS && cy < ROWS && in_x < tw && in_y < th && i < (int) id(tiles_s).size())
+              target = i;
           }
 
           id(touch_target) = target;
-          id(touch_x) = x;
-          id(touch_y) = y;
-          id(touch_held) = false;
           ESP_LOGD("esp_panel", "touch %d,%d -> %d", x, y, target);
           if (target >= 100) {
             zones[target - 100]->publish_state(true);
           } else if (target >= 0) {
+            id(focus) = target;
+            id(disp).update();
             id(touch_click_window).execute();
-            id(touch_hold).execute();
           }
 
-  # Running while a row press is still short enough to count as a click.
+  # Running while a tile press is still short enough to count as a tap.
   - id: touch_click_window
     mode: restart
     then:
       - delay: ${ep_click_max}
-
-  - id: touch_hold
-    mode: restart
-    then:
-      - delay: ${ep_hold_delay}
-      - lambda: |-
-          const int t = id(touch_target);
-          if (t < 0 || t >= 100) return;
-          id(touch_held) = true;
-          const auto &ids = id(pg_row_ids);
-          std::string row = t < (int) ids.size() && !ids[t].empty() ? ids[t] : to_string(t);
-          id(fire_touch).execute(std::string("hold"), row, id(touch_x), id(touch_y));
-
-  - id: fire_touch
-    mode: queued
-    max_runs: 10
-    parameters:
-      action: string
-      row: string
-      x: int
-      y: int
-    then:
-      - homeassistant.event:
-          event: esphome.esp_panel
-          data:
-            v: "1"
-            panel: ${name}
-            button: TOUCH
-            action: !lambda return action;
-            row: !lambda return row;
-            x: !lambda return to_string(x);
-            y: !lambda return to_string(y);

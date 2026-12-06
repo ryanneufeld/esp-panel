@@ -1,4 +1,4 @@
-"""Page select: jump to a page from HA or automations."""
+"""Menu select: jump to a menu from HA or automations."""
 
 from __future__ import annotations
 
@@ -29,15 +29,15 @@ def unique_labels(titles: list[str]) -> list[str]:
 
 
 class PageSelect(PanelEntity, SelectEntity):
-    """Current page, selectable."""
+    """Current menu, selectable."""
 
     @property
     def options(self) -> list[str]:
-        return unique_labels(self.controller.page_titles)
+        return unique_labels(self.controller.menu_titles)
 
     @property
     def current_option(self) -> str:
-        return self.options[self.controller.page_index]
+        return self.options[self.controller.menu_index]
 
     async def async_select_option(self, option: str) -> None:
-        await self.controller.async_set_page(self.options.index(option))
+        await self.controller.async_goto_menu(self.options.index(option))

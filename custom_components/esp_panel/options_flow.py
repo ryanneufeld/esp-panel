@@ -1,4 +1,7 @@
-"""Options flow: menu-driven page and row editor for the manual source.
+"""Options flow: menu and tile editor for the manual source.
+
+Stored as `pages` (menus) with `rows` (tiles) for compatibility with 1.x.
+A menu's `parent` (another menu's `id`) nests it; see sources/manual.py.
 
 Edits happen on a working copy of the options. Nothing is stored until the
 user picks "Save" in the main menu; closing the dialog discards changes.
@@ -8,6 +11,7 @@ from __future__ import annotations
 
 import copy
 from typing import Any
+import uuid
 
 import voluptuous as vol
 
@@ -15,39 +19,36 @@ from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 from homeassistant.helpers import selector
 
 from .const import (
-    CONF_BRIGHTNESS_STEP,
     CONF_DASHBOARD,
     CONF_DEBUG,
-    CONF_SOURCE,
-    SOURCE_DASHBOARD,
-    SOURCE_MANUAL,
     CONF_ENTITY,
-    CONF_HOLD_TARGET,
     CONF_ICON,
     CONF_LABEL,
-    CONF_OK_TARGET,
+    CONF_PAGE_ID,
     CONF_PAGES,
-    CONF_REPEAT,
+    CONF_PARENT,
     CONF_ROWS,
+    CONF_SOURCE,
     CONF_TITLE,
-    DEFAULT_BRIGHTNESS_STEP,
-    DEFAULT_REPEAT,
     ICONS,
-    MAX_ROWS,
-    TOGGLEABLE_DOMAINS,
+    MAX_TILES,
+    SOURCE_DASHBOARD,
+    SOURCE_MANUAL,
 )
 from .sources import entry_dashboard, entry_source
 from .sources.dashboard import (
     DashboardError,
     async_list_dashboards,
     async_load_dashboard,
-    pages_from_dashboard,
+    menu_from_dashboard,
 )
+from .sources.manual import page_id, parents
 
 CONF_ENTITIES = "entities"
 CONF_PAGE = "page"
 CONF_ROW = "row"
 ICON_AUTO = "auto"
+TOP_LEVEL = "top"
 
 
 def _suggested(value: Any) -> dict[str, Any]:
@@ -57,7 +58,7 @@ def _suggested(value: Any) -> dict[str, Any]:
 def _icon_selector() -> selector.SelectSelector:
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
-            options=[ICON_AUTO, *ICONS],
+            options=[ICON_AUTO, *(i for i in ICONS if i not in ("folder",))],
             mode=selector.SelectSelectorMode.DROPDOWN,
             translation_key="icon",
         )
@@ -85,7 +86,7 @@ def _move(items: list[Any], index: int, delta: int) -> int:
 
 
 class EspPanelOptionsFlow(OptionsFlow):
-    """Pages: list, add, edit, delete, reorder. Rows likewise."""
+    """Menus: list, add, edit, nest, delete, reorder. Tiles likewise."""
 
     def __init__(self) -> None:
         self._options: dict[str, Any] | None = None
@@ -99,7 +100,10 @@ class EspPanelOptionsFlow(OptionsFlow):
     def opts(self) -> dict[str, Any]:
         if self._options is None:
             self._options = copy.deepcopy(dict(self.config_entry.options))
-            self._options.setdefault(CONF_PAGES, [])
+            pages = self._options.setdefault(CONF_PAGES, [])
+            # Give 1.x pages a stable id so parents survive reordering.
+            for i, page in enumerate(pages):
+                page.setdefault(CONF_PAGE_ID, page_id(page, i))
         return self._options
 
     @property
@@ -125,12 +129,69 @@ class EspPanelOptionsFlow(OptionsFlow):
         name = state.attributes.get("friendly_name") if state else None
         return f"{name} ({entity_id})" if name else entity_id
 
+    def _title(self, page: dict[str, Any]) -> str:
+        return page.get(CONF_TITLE) or "Untitled"
+
+    def _parent_title(self, page: dict[str, Any]) -> str:
+        parent = parents(self.pages).get(page[CONF_PAGE_ID])
+        found = next((p for p in self.pages if p[CONF_PAGE_ID] == parent), None)
+        return self._title(found) if found else "top level"
+
+    def _tree(self) -> list[tuple[int, dict[str, Any]]]:
+        """(depth, page) in menu order: each menu followed by its submenus."""
+        parent_of = parents(self.pages)
+        result: list[tuple[int, dict[str, Any]]] = []
+
+        def add(parent: str | None, depth: int) -> None:
+            for page in self.pages:
+                if parent_of[page[CONF_PAGE_ID]] == parent:
+                    result.append((depth, page))
+                    add(page[CONF_PAGE_ID], depth + 1)
+
+        add(None, 0)
+        return result
+
+    def _descendants(self, pid: str) -> set[str]:
+        parent_of = parents(self.pages)
+        found = {pid}
+        changed = True
+        while changed:
+            new = {c for c, p in parent_of.items() if p in found} - found
+            changed = bool(new)
+            found |= new
+        return found
+
+    def _parent_selector(self, exclude: set[str]) -> selector.SelectSelector:
+        return selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(value=TOP_LEVEL, label="Top level"),
+                    *(
+                        selector.SelectOptionDict(
+                            value=page[CONF_PAGE_ID], label="  " * depth + self._title(page)
+                        )
+                        for depth, page in self._tree()
+                        if page[CONF_PAGE_ID] not in exclude
+                    ),
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+
+    @staticmethod
+    def _set_parent(page: dict[str, Any], parent: str | None) -> None:
+        if parent and parent != TOP_LEVEL:
+            page[CONF_PARENT] = parent
+        else:
+            page.pop(CONF_PARENT, None)
+
     def _page_summary(self) -> str:
         page = self.page
-        lines = [f"**{page.get(CONF_TITLE) or 'Untitled'}**, page {self._page + 1} of {len(self.pages)}"]
-        lines += [f"{i}. {self._row_name(r)}" for i, r in enumerate(self.rows, 1)] or ["No rows yet."]
-        lines.append(f"B toggles: {page.get(CONF_OK_TARGET) or 'first toggleable row'}")
-        lines.append(f"Hold dims: {page.get(CONF_HOLD_TARGET) or 'first light'}")
+        subs = [self._title(p) for p in self.pages if p.get(CONF_PARENT) == page[CONF_PAGE_ID]]
+        lines = [f"**{self._title(page)}** (in {self._parent_title(page)})"]
+        if subs:
+            lines.append("Submenus: " + ", ".join(subs))
+        lines += [f"{i}. {self._row_name(r)}" for i, r in enumerate(self.rows, 1)] or ["No tiles yet."]
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ main menu
@@ -160,8 +221,8 @@ class EspPanelOptionsFlow(OptionsFlow):
             menu.append("select_page")
         menu += ["source", "settings", "save"]
         listing = "\n".join(
-            f"{i}. {p.get(CONF_TITLE) or 'Untitled'} ({len(p.get(CONF_ROWS, []))} rows)"
-            for i, p in enumerate(self.pages, 1)
+            f"{'  ' * depth}- {self._title(p)} ({len(p.get(CONF_ROWS, []))} tiles)"
+            for depth, p in self._tree()
         )
         return self.async_show_menu(
             step_id="init",
@@ -174,10 +235,12 @@ class EspPanelOptionsFlow(OptionsFlow):
             config = await async_load_dashboard(self.hass, self.dashboard)
         except DashboardError as err:
             return f"**Problem:** {err}"
-        pages = pages_from_dashboard(config)
-        if not pages:
+        root = menu_from_dashboard(config)
+        if root is None:
             return "No usable views."
-        return "\n".join(f"{i}. {p.title} ({len(p.rows)} rows)" for i, p in enumerate(pages, 1))
+        return "\n".join(
+            f"- {m.title} ({len(m.tiles)} tiles)" for m in (root.menus or (root,))
+        )
 
     async def async_step_source(
         self, user_input: dict[str, Any] | None = None
@@ -223,8 +286,6 @@ class EspPanelOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            self.opts[CONF_BRIGHTNESS_STEP] = int(user_input[CONF_BRIGHTNESS_STEP])
-            self.opts[CONF_REPEAT] = user_input[CONF_REPEAT]
             self.opts[CONF_DEBUG] = user_input.get(CONF_DEBUG, False)
             self._changed()
             return await self.async_step_init()
@@ -232,21 +293,6 @@ class EspPanelOptionsFlow(OptionsFlow):
             step_id="settings",
             data_schema=vol.Schema(
                 {
-                    vol.Required(
-                        CONF_BRIGHTNESS_STEP,
-                        default=self.opts.get(CONF_BRIGHTNESS_STEP, DEFAULT_BRIGHTNESS_STEP),
-                    ): selector.NumberSelector(
-                        selector.NumberSelectorConfig(
-                            min=1,
-                            max=50,
-                            step=1,
-                            mode=selector.NumberSelectorMode.SLIDER,
-                            unit_of_measurement="%",
-                        )
-                    ),
-                    vol.Required(
-                        CONF_REPEAT, default=self.opts.get(CONF_REPEAT, DEFAULT_REPEAT)
-                    ): selector.BooleanSelector(),
                     vol.Required(
                         CONF_DEBUG, default=self.opts.get(CONF_DEBUG, False)
                     ): selector.BooleanSelector(),
@@ -262,29 +308,27 @@ class EspPanelOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             entities = user_input.get(CONF_ENTITIES) or []
-            if len(entities) > MAX_ROWS:
+            if len(entities) > MAX_TILES:
                 errors[CONF_ENTITIES] = "too_many_rows"
             else:
-                self.pages.append(
-                    {
-                        CONF_TITLE: user_input[CONF_TITLE],
-                        CONF_ROWS: [{CONF_ENTITY: e} for e in entities],
-                    }
-                )
+                page: dict[str, Any] = {
+                    CONF_PAGE_ID: uuid.uuid4().hex[:8],
+                    CONF_TITLE: user_input[CONF_TITLE],
+                    CONF_ROWS: [{CONF_ENTITY: e} for e in entities],
+                }
+                self._set_parent(page, user_input.get(CONF_PARENT))
+                self.pages.append(page)
                 self._page = len(self.pages) - 1
                 self._changed()
                 return await self.async_step_page()
+        fields: dict[Any, Any] = {vol.Required(CONF_TITLE): selector.TextSelector()}
+        if self.pages:
+            fields[vol.Required(CONF_PARENT, default=TOP_LEVEL)] = self._parent_selector(set())
+        fields[vol.Optional(CONF_ENTITIES)] = selector.EntitySelector(
+            selector.EntitySelectorConfig(multiple=True)
+        )
         return self.async_show_form(
-            step_id="add_page",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_TITLE): selector.TextSelector(),
-                    vol.Optional(CONF_ENTITIES): selector.EntitySelector(
-                        selector.EntitySelectorConfig(multiple=True)
-                    ),
-                }
-            ),
-            errors=errors,
+            step_id="add_page", data_schema=vol.Schema(fields), errors=errors
         )
 
     async def async_step_select_page(
@@ -293,11 +337,10 @@ class EspPanelOptionsFlow(OptionsFlow):
         if user_input is not None:
             self._page = int(user_input[CONF_PAGE])
             return await self.async_step_page()
+        index = {id(p): i for i, p in enumerate(self.pages)}
         options = [
-            selector.SelectOptionDict(
-                value=str(i), label=f"{i + 1}. {p.get(CONF_TITLE) or 'Untitled'}"
-            )
-            for i, p in enumerate(self.pages)
+            selector.SelectOptionDict(value=str(index[id(p)]), label="  " * depth + self._title(p))
+            for depth, p in self._tree()
         ]
         return self.async_show_form(
             step_id="select_page",
@@ -314,7 +357,7 @@ class EspPanelOptionsFlow(OptionsFlow):
 
     async def async_step_page(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         menu = ["edit_page"]
-        if len(self.rows) < MAX_ROWS:
+        if len(self.rows) < MAX_TILES:
             menu.append("add_rows")
         if self.rows:
             menu.append("select_row")
@@ -332,30 +375,27 @@ class EspPanelOptionsFlow(OptionsFlow):
     async def async_step_edit_page(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        page = self.page
         if user_input is not None:
-            page = self.page
             page[CONF_TITLE] = user_input[CONF_TITLE]
-            for key in (CONF_OK_TARGET, CONF_HOLD_TARGET):
-                if user_input.get(key):
-                    page[key] = user_input[key]
-                else:
-                    page.pop(key, None)
+            icon = user_input.get(CONF_ICON, ICON_AUTO)
+            if icon and icon != ICON_AUTO:
+                page[CONF_ICON] = icon
+            else:
+                page.pop(CONF_ICON, None)
+            self._set_parent(page, user_input.get(CONF_PARENT))
             self._changed()
             return await self.async_step_page()
-        page = self.page
+        current_parent = parents(self.pages).get(page[CONF_PAGE_ID]) or TOP_LEVEL
         return self.async_show_form(
             step_id="edit_page",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_TITLE, default=page.get(CONF_TITLE, "")): selector.TextSelector(),
-                    vol.Optional(
-                        CONF_OK_TARGET, description=_suggested(page.get(CONF_OK_TARGET))
-                    ): selector.EntitySelector(
-                        selector.EntitySelectorConfig(domain=sorted(TOGGLEABLE_DOMAINS))
+                    vol.Optional(CONF_ICON, default=page.get(CONF_ICON, ICON_AUTO)): _icon_selector(),
+                    vol.Required(CONF_PARENT, default=current_parent): self._parent_selector(
+                        self._descendants(page[CONF_PAGE_ID])
                     ),
-                    vol.Optional(
-                        CONF_HOLD_TARGET, description=_suggested(page.get(CONF_HOLD_TARGET))
-                    ): selector.EntitySelector(selector.EntitySelectorConfig(domain="light")),
                 }
             ),
         )
@@ -379,7 +419,11 @@ class EspPanelOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         if user_input is not None:
             if user_input.get("confirm"):
-                self.pages.pop(self._page)
+                gone = self.pages.pop(self._page)
+                # Submenus move up a level.
+                for page in self.pages:
+                    if page.get(CONF_PARENT) == gone[CONF_PAGE_ID]:
+                        self._set_parent(page, gone.get(CONF_PARENT))
                 self._page = max(0, min(self._page, len(self.pages) - 1))
                 self._changed()
                 return await self.async_step_init()
@@ -396,7 +440,7 @@ class EspPanelOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        room = MAX_ROWS - len(self.rows)
+        room = MAX_TILES - len(self.rows)
         if user_input is not None:
             entities = user_input.get(CONF_ENTITIES) or []
             if len(entities) > room:

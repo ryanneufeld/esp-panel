@@ -1,4 +1,4 @@
-"""Turn Home Assistant states into protocol v1 rows and page payloads.
+"""Turn Home Assistant states into protocol v2 tiles and screen payloads.
 
 Everything here is pure: no `hass`, no I/O. Translations and display precision
 are passed in by the caller, so the rules are easy to unit test.
@@ -17,10 +17,10 @@ from .const import (
     ICONS,
     MAX_LABEL_LEN,
     MAX_PAYLOAD_BYTES,
-    MAX_ROWS,
     MAX_TITLE_LEN,
     MAX_VALUE_LEN,
     PROTOCOL_VERSION,
+    TOGGLEABLE_DOMAINS,
 )
 
 # (domain, device_class, state) -> translated state, or None
@@ -33,7 +33,7 @@ OK_STATES = frozenset({"off", "closed", "locked", "not_home", "clear"})
 # Binary sensor classes where "on" means something is wrong.
 ALERT_CLASSES = frozenset({"smoke", "moisture", "problem", "safety", "gas", "carbon_monoxide"})
 
-DOOR_CLASSES = frozenset({"door", "garage_door", "garage", "gate", "opening", "window"})
+DOOR_CLASSES = frozenset({"door", "gate", "opening"})
 
 
 def truncate(text: str, limit: int) -> str:
@@ -121,18 +121,80 @@ def state_icon(state: State) -> str | None:
         return "bulb"
     if domain == "fan":
         return "fan"
-    if domain == "lock" or (domain == "binary_sensor" and device_class == "lock"):
-        return "lock"
+    if domain == "lock":
+        return "unlock" if state.state in ("unlocked", "open") else "lock"
+    if domain == "binary_sensor" and device_class == "lock":
+        return "unlock" if state.state == "on" else "lock"
+    if device_class in ("garage_door", "garage"):
+        return "garage"
+    if device_class == "window":
+        return "window"
+    if domain == "cover" and device_class in ("blind", "shade", "curtain", "shutter", "awning"):
+        return "blinds"
     if domain in ("cover", "binary_sensor") and device_class in DOOR_CLASSES:
         return "door"
+    if domain == "binary_sensor" and device_class in ("motion", "occupancy", "presence"):
+        return "motion"
     if domain in ("climate", "water_heater") or (
         domain == "sensor" and device_class == "temperature"
     ):
         return "temp"
+    if domain == "sensor" and device_class == "humidity":
+        return "humidity"
+    if domain == "sensor" and device_class in ("power", "energy", "current", "voltage"):
+        return "flash"
+    if domain == "switch" and device_class == "outlet":
+        return "plug"
+    return DOMAIN_ICONS.get(domain)
+
+
+DOMAIN_ICONS = {
+    "switch": "power",
+    "input_boolean": "power",
+    "automation": "power",
+    "script": "play",
+    "scene": "scene",
+    "button": "button",
+    "input_button": "button",
+    "cover": "blinds",
+    "media_player": "speaker",
+    "person": "person",
+    "device_tracker": "person",
+    "alarm_control_panel": "alarm",
+    "vacuum": "vacuum",
+    "siren": "bell",
+    "humidifier": "humidity",
+}
+
+# domain -> (verb, service domain, service). "toggle" uses homeassistant.toggle.
+_ACTIONS = {
+    "scene": ("Run", "scene", "turn_on"),
+    "script": ("Run", "script", "turn_on"),
+    "button": ("Press", "button", "press"),
+    "input_button": ("Press", "input_button", "press"),
+}
+
+
+def tile_action(state: State | None) -> tuple[str, str, str] | None:
+    """What B does on this tile: (verb, service domain, service), or None.
+
+    Locks only ever get locked from the panel, never unlocked.
+    """
+    if state is None or state.state == STATE_UNAVAILABLE:
+        return None
+    domain = _domain(state)
+    if domain in _ACTIONS:  # stateless: scenes and buttons are usually "unknown"
+        return _ACTIONS[domain]
+    if state.state == STATE_UNKNOWN:
+        return None
+    if domain == "lock":
+        return ("Lock", "lock", "lock") if state.state == "unlocked" else None
+    if domain in TOGGLEABLE_DOMAINS:
+        return ("Toggle", "homeassistant", "toggle")
     return None
 
 
-def render_row(
+def render_tile(
     state: State | None,
     *,
     entity_id: str = "",
@@ -140,65 +202,76 @@ def render_row(
     icon: str | None = None,
     translate: Translator | None = None,
     precision: int | None = None,
-    row_id: str | None = None,
 ) -> dict[str, Any]:
-    """Build one protocol row. A missing state renders as a muted placeholder.
+    """Build one entity tile. A missing state renders as a muted placeholder.
 
-    `row_id` becomes `rows[].id`, which touch boards send back in TOUCH events.
+    `id` is the entity id; the device sends it back in `press` events. `act`
+    (the B hint) is set when pressing the tile does something.
     """
     if state is None:
-        row = {
+        tile: dict[str, Any] = {
             "label": truncate(label or entity_id, MAX_LABEL_LEN),
             "value": NO_VALUE,
             "color": "muted",
         }
-        if row_id:
-            row["id"] = row_id
-        return row
+        if icon in ICONS and icon != "none":
+            tile["icon"] = icon
+        if entity_id:
+            tile["id"] = entity_id
+        return tile
     name = label or state.attributes.get("friendly_name") or state.entity_id
-    row: dict[str, Any] = {
-        "label": truncate(name, MAX_LABEL_LEN),
-        "value": truncate(format_value(state, translate, precision), MAX_VALUE_LEN),
-    }
+    # Scenes and buttons hold a last-used timestamp, not a value worth showing.
+    stateless = _domain(state) in ("scene", "button", "input_button")
+    tile = {"label": truncate(name, MAX_LABEL_LEN)}
+    if not stateless:
+        tile["value"] = truncate(format_value(state, translate, precision), MAX_VALUE_LEN)
     unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-    if unit and row["value"] != NO_VALUE:
-        row["unit"] = unit
-    if (color := state_color(state)) is not None:
-        row["color"] = color
+    if unit and tile.get("value", NO_VALUE) != NO_VALUE:
+        tile["unit"] = unit
+    if not stateless and (color := state_color(state)) is not None:
+        tile["color"] = color
     if (level := state_level(state)) is not None:
-        row["level"] = level
+        tile["level"] = level
     glyph = icon if icon in ICONS else state_icon(state)
     if glyph and glyph != "none":
-        row["icon"] = glyph
-    if row_id:
-        row["id"] = row_id
-    return row
+        tile["icon"] = glyph
+    tile["id"] = entity_id or state.entity_id
+    if (action := tile_action(state)) is not None:
+        tile["act"] = action[0]
+    return tile
 
 
 def build_payload(
     *,
-    title: str,
-    index: int,
+    screen_id: int,
     count: int,
-    rows: Sequence[dict[str, Any]],
-    hints: dict[str, str | None] | None = None,
-    notice: str | None = None,
+    title: str,
+    tiles: Sequence[dict[str, Any]],
+    page: int = 0,
+    pages: int = 1,
+    prev: int | None = None,
+    next_: int | None = None,
+    up: int = -1,
+    up_focus: int = 0,
     extra: dict[str, Any] | None = None,
 ) -> str:
-    """Serialise a page, dropping rows until it fits the device's payload limit."""
-    rows = list(rows[:MAX_ROWS])
-    page: dict[str, Any] = {
+    """Serialise one screen, dropping tiles until it fits the device's payload limit."""
+    screen: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
-        "title": truncate(title, MAX_TITLE_LEN),
-        "index": index,
+        "id": screen_id,
         "count": count,
-        "rows": rows,
-        "hints": hints or {},
-        "notice": notice,
+        "title": truncate(title, MAX_TITLE_LEN),
+        "page": page,
+        "pages": pages,
+        "prev": screen_id if prev is None else prev,
+        "next": screen_id if next_ is None else next_,
+        "up": up,
+        "up_focus": up_focus,
+        "tiles": list(tiles),
         **(extra or {}),
     }
-    payload = json.dumps(page, ensure_ascii=False, separators=(",", ":"))
-    while len(payload.encode()) > MAX_PAYLOAD_BYTES and page["rows"]:
-        page["rows"] = page["rows"][:-1]
-        payload = json.dumps(page, ensure_ascii=False, separators=(",", ":"))
+    payload = json.dumps(screen, ensure_ascii=False, separators=(",", ":"))
+    while len(payload.encode()) > MAX_PAYLOAD_BYTES and screen["tiles"]:
+        screen["tiles"] = screen["tiles"][:-1]
+        payload = json.dumps(screen, ensure_ascii=False, separators=(",", ":"))
     return payload

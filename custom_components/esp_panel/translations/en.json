@@ -13,15 +13,15 @@
         "description": "Fix the problem below for **{device}**, then select Submit to check again."
       },
       "source": {
-        "title": "Where do pages come from?",
+        "title": "Where do menus come from?",
         "menu_options": {
-          "manual": "Build pages here (entity pickers)",
-          "dashboard": "Use a dashboard (one page per view)"
+          "manual": "Build menus here (entity pickers)",
+          "dashboard": "Use a dashboard (one menu per view)"
         }
       },
       "dashboard": {
         "title": "Pick a dashboard",
-        "description": "Each view becomes a page. Entities cards, Tile cards and Button cards become rows (up to 6 per page). Editing the dashboard updates the panel.",
+        "description": "Each view becomes a menu of tiles. Entities cards, Tile cards and Button cards become tiles. Editing the dashboard updates the panel.",
         "data": {
           "dashboard": "Dashboard"
         }
@@ -40,94 +40,93 @@
   "options": {
     "step": {
       "init": {
-        "title": "Panel pages",
+        "title": "Panel menus",
         "description": "{unsaved}\n\n{pages}\n\nChanges apply when you choose **Save**. Closing this dialog discards them.",
         "menu_options": {
-          "add_page": "Add a page",
-          "select_page": "Edit a page",
-          "settings": "Button settings",
+          "add_page": "Add a menu",
+          "select_page": "Edit a menu",
+          "settings": "Settings",
           "save": "Save",
-          "source": "Page source"
+          "source": "Menu source"
         }
       },
       "settings": {
-        "title": "Button settings",
+        "title": "Settings",
         "data": {
-          "brightness_step": "Brightness step per hold/repeat",
-          "repeat": "Keep dimming while the button is held",
           "debug": "Debug: show how many dashboard cards were ignored"
         }
       },
       "add_page": {
-        "title": "Add a page",
-        "description": "Pick up to 6 entities. You can add, reorder and rename rows later.",
+        "title": "Add a menu",
+        "description": "A menu inside another menu shows up there as a tile. One top-level menu is the panel's home screen; with several, the home screen lists them. You can add, reorder and rename tiles later.",
         "data": {
           "title": "Title",
+          "parent": "Inside",
           "entities": "Entities"
         }
       },
       "select_page": {
-        "title": "Edit a page",
+        "title": "Edit a menu",
         "data": {
-          "page": "Page"
+          "page": "Menu"
         }
       },
       "page": {
-        "title": "Page",
+        "title": "Menu",
         "description": "{summary}",
         "menu_options": {
-          "edit_page": "Title and button targets",
-          "add_rows": "Add rows",
-          "select_row": "Edit a row",
-          "move_page_up": "Move page up",
-          "move_page_down": "Move page down",
-          "delete_page": "Delete page",
-          "init": "Back to all pages"
+          "edit_page": "Title, icon and position",
+          "add_rows": "Add tiles",
+          "select_row": "Edit a tile",
+          "move_page_up": "Move up",
+          "move_page_down": "Move down",
+          "delete_page": "Delete menu",
+          "init": "Back to all menus"
         }
       },
       "edit_page": {
-        "title": "Title and button targets",
-        "description": "Leave a target empty to use the default: B toggles the first toggleable row, holding A/C dims the B target if it is a light, otherwise the first light.",
+        "title": "Title, icon and position",
+        "description": "The icon shows on this menu's tile in its parent menu.",
         "data": {
           "title": "Title",
-          "ok_target": "B button toggles",
-          "hold_target": "Hold A/C dims"
+          "icon": "Icon",
+          "parent": "Inside"
         }
       },
       "delete_page": {
-        "title": "Delete page",
-        "description": "Delete the page **{title}**?",
+        "title": "Delete menu",
+        "description": "Delete the menu **{title}**? Its submenus move up one level.",
         "data": {
           "confirm": "Yes, delete it"
         }
       },
       "add_rows": {
-        "title": "Add rows",
-        "description": "Room for {room} more rows on this page.",
+        "title": "Add tiles",
+        "description": "Room for {room} more tiles in this menu. The panel pages through long menus.",
         "data": {
           "entities": "Entities"
         }
       },
       "select_row": {
-        "title": "Edit a row",
+        "title": "Edit a tile",
         "data": {
-          "row": "Row"
+          "row": "Tile"
         }
       },
       "row": {
-        "title": "Row",
-        "description": "**{row}**, row {position}",
+        "title": "Tile",
+        "description": "**{row}**, tile {position}",
         "menu_options": {
           "edit_row": "Entity, label and icon",
-          "move_row_up": "Move row up",
-          "move_row_down": "Move row down",
-          "delete_row": "Delete row",
-          "page": "Back to page"
+          "move_row_up": "Move tile up",
+          "move_row_down": "Move tile down",
+          "delete_row": "Delete tile",
+          "page": "Back to menu"
         }
       },
       "edit_row": {
-        "title": "Row",
-        "description": "The label defaults to the entity's name; the panel shows up to 14 characters.",
+        "title": "Tile",
+        "description": "The label defaults to the entity's name; the panel shortens it to fit the tile.",
         "data": {
           "entity": "Entity",
           "label": "Label",
@@ -135,17 +134,17 @@
         }
       },
       "init_dashboard": {
-        "title": "Panel pages",
-        "description": "{unsaved}\n\nPages come from the dashboard **{dashboard}**:\n\n{pages}\n\nEdit the dashboard to change them. Choose **Save** to apply other changes.",
+        "title": "Panel menus",
+        "description": "{unsaved}\n\nMenus come from the dashboard **{dashboard}**:\n\n{pages}\n\nEdit the dashboard to change them. Choose **Save** to apply other changes.",
         "menu_options": {
-          "source": "Page source",
-          "settings": "Button settings",
+          "source": "Menu source",
+          "settings": "Settings",
           "save": "Save"
         }
       },
       "source": {
-        "title": "Page source",
-        "description": "Manual: build pages with the editor here. Dashboard: one page per view of a dashboard.",
+        "title": "Menu source",
+        "description": "Manual: build menus with the editor here. Dashboard: one menu per view of a dashboard.",
         "data": {
           "source": "Source",
           "dashboard": "Dashboard"
@@ -153,7 +152,7 @@
       }
     },
     "error": {
-      "too_many_rows": "A page can show at most 6 rows.",
+      "too_many_rows": "A menu can hold at most 48 tiles.",
       "dashboard_required": "Pick a dashboard."
     }
   },
@@ -163,9 +162,37 @@
         "auto": "Automatic",
         "bulb": "Bulb",
         "door": "Door",
+        "garage": "Garage",
+        "window": "Window",
         "lock": "Lock",
+        "unlock": "Unlocked lock",
         "temp": "Thermometer",
+        "humidity": "Humidity",
         "fan": "Fan",
+        "power": "Power",
+        "plug": "Plug",
+        "flash": "Lightning",
+        "play": "Play",
+        "scene": "Scene",
+        "button": "Button",
+        "blinds": "Blinds",
+        "speaker": "Speaker",
+        "tv": "TV",
+        "motion": "Motion",
+        "person": "Person",
+        "alarm": "Alarm",
+        "vacuum": "Vacuum",
+        "bell": "Bell",
+        "info": "Info",
+        "home": "Home",
+        "sofa": "Sofa",
+        "bed": "Bed",
+        "kitchen": "Kitchen",
+        "bath": "Bath",
+        "office": "Office",
+        "car": "Car",
+        "garden": "Garden",
+        "cog": "Cog",
         "none": "No icon"
       }
     },
@@ -180,12 +207,16 @@
     "dashboard_failed": {
       "title": "ESP Panel can't read its dashboard",
       "description": "The panel **{panel}** uses the dashboard `{dashboard}`, which could not be read: {error}\n\nPick another dashboard in the ESP Panel options, or restore the dashboard. If this started after a Home Assistant update, please report it: ESP Panel reads dashboards through an internal API."
+    },
+    "firmware_outdated": {
+      "title": "ESP Panel firmware needs an update",
+      "description": "The panel **{panel}** runs older ESP Panel firmware than this integration supports, so it shows nothing. Update the device's `esp_panel` package to the same release as the integration and flash it."
     }
   },
   "entity": {
     "sensor": {
       "page": {
-        "name": "Page",
+        "name": "Menu",
         "state_attributes": {
           "index": {
             "name": "Index"
@@ -194,21 +225,30 @@
             "name": "Count"
           },
           "pages": {
-            "name": "Pages"
+            "name": "Menus"
+          },
+          "screen": {
+            "name": "Screen"
+          },
+          "page": {
+            "name": "Page"
+          },
+          "page_count": {
+            "name": "Page count"
           }
         }
       }
     },
     "select": {
       "page_select": {
-        "name": "Go to page"
+        "name": "Go to menu"
       }
     }
   },
   "services": {
     "show_message": {
       "name": "Show message",
-      "description": "Shows a full-screen message on a panel, then returns to the page.",
+      "description": "Shows a full-screen message on a panel until it times out or a button is pressed.",
       "fields": {
         "panel": {
           "name": "Panel",
@@ -229,8 +269,8 @@
       }
     },
     "goto_page": {
-      "name": "Go to page",
-      "description": "Switches a panel to a page, by number or by title.",
+      "name": "Go to menu",
+      "description": "Switches a panel to a menu, by number or by title.",
       "fields": {
         "panel": {
           "name": "Panel",
@@ -238,17 +278,17 @@
         },
         "index": {
           "name": "Index",
-          "description": "Page number, starting at 0."
+          "description": "Menu number, starting at 0 (the home menu), in the order of the Menu sensor's menus attribute."
         },
         "title": {
           "name": "Title",
-          "description": "Page title (case-insensitive). Use instead of index."
+          "description": "Menu title (case-insensitive). Use instead of index."
         }
       }
     },
     "refresh": {
       "name": "Refresh",
-      "description": "Sends the current page to the panel again.",
+      "description": "Sends all menus to the panel again.",
       "fields": {
         "panel": {
           "name": "Panel",
@@ -265,7 +305,7 @@
       "message": "The panel {panel} is not loaded."
     },
     "unknown_page": {
-      "message": "The panel has no page {page}."
+      "message": "The panel has no menu {page}."
     },
     "panel_offline": {
       "message": "Could not reach the panel {panel}. Is it online?"

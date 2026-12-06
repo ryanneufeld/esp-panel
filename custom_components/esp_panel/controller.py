@@ -1,4 +1,5 @@
-"""PanelController: one per panel. Owns the page index, pushes pages, handles buttons."""
+"""PanelController: one per panel. Lays the menu tree out as screens, pushes
+them to the device, follows its navigation and acts on tile presses."""
 
 from __future__ import annotations
 
@@ -10,25 +11,16 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.translation import async_get_translations
 
-from .const import (
-    CONF_BRIGHTNESS_STEP,
-    CONF_REPEAT,
-    DEFAULT_BRIGHTNESS_STEP,
-    DEFAULT_REPEAT,
-    DOMAIN,
-    EVENT_PANEL,
-    PUSH_DEBOUNCE,
-    TOGGLEABLE_DOMAINS,
-)
+from .const import DEFAULT_TILES_PER_SCREEN, DOMAIN, EVENT_PANEL, PROTOCOL_VERSION, PUSH_DEBOUNCE
 from .esphome_link import ESPHOME_DOMAIN, EsphomeLink
-from .model import PageConfig
-from .render import Translator, build_payload, render_row
+from .model import BackItem, MenuConfig, MenuItem, NoticeItem, Screen, TileConfig, build_screens
+from .render import Translator, build_payload, render_tile, tile_action
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,15 +35,18 @@ class PanelController:
         hass: HomeAssistant,
         entry: ConfigEntry,
         link: EsphomeLink,
-        pages: list[PageConfig],
+        root: MenuConfig,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.link = link
-        self.pages = pages
-        self.page_index = 0
+        self.root = root
+        self.menus: list[MenuConfig] = list(root.walk())
+        self.per_screen = DEFAULT_TILES_PER_SCREEN
+        self.screens: list[Screen] = build_screens(root, self.per_screen)
+        self.screen_index = 0
         self.online = True
-        # Pages the device can cache (from its ready event); 0 = HA does all paging.
+        # Screens the device can cache (from its ready event)
         self.device_cache = 0
         self._dirty: set[int] = set()
         self._store: Store[dict[str, Any]] = Store(
@@ -59,7 +54,7 @@ class PanelController:
         )
         self._unsubs: list[Callable[[], None]] = []
         self._listeners: list[Callable[[], None]] = []
-        self._unsub_page: Callable[[], None] | None = None
+        self._unsub_tiles: Callable[[], None] | None = None
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -71,22 +66,30 @@ class PanelController:
     # ------------------------------------------------------------------ setup
 
     @property
-    def page(self) -> PageConfig:
-        return self.pages[self.page_index]
+    def screen(self) -> Screen:
+        return self.screens[self.screen_index]
 
     @property
-    def _step(self) -> int:
-        return int(self.entry.options.get(CONF_BRIGHTNESS_STEP, DEFAULT_BRIGHTNESS_STEP))
+    def menu_index(self) -> int:
+        return self.screen.menu_index
 
     @property
-    def _repeat(self) -> bool:
-        return bool(self.entry.options.get(CONF_REPEAT, DEFAULT_REPEAT))
+    def menu_titles(self) -> list[str]:
+        return [m.title for m in self.menus]
+
+    @property
+    def caching(self) -> bool:
+        """Whether the device holds every screen, so HA keeps them all current."""
+        return 0 < len(self.screens) <= self.device_cache
 
     async def async_start(self) -> None:
-        """Restore state, start listening and push the current page."""
+        """Restore state, start listening and push the current screen."""
         stored = await self._store.async_load() or {}
-        self.page_index = int(stored.get("page_index", 0)) % len(self.pages)
         self.device_cache = int(stored.get("device_cache", 0))
+        self._layout(int(stored.get("tiles", DEFAULT_TILES_PER_SCREEN)))
+        self.screen_index = int(stored.get("screen", 0))
+        if self.screen_index >= len(self.screens):
+            self.screen_index = 0
 
         self._unsubs.append(self.hass.bus.async_listen(EVENT_PANEL, self._handle_event))
 
@@ -113,15 +116,15 @@ class PanelController:
     async def async_stop(self) -> None:
         """Stop listening."""
         self._debouncer.async_cancel()
-        if self._unsub_page:
-            self._unsub_page()
-            self._unsub_page = None
+        if self._unsub_tiles:
+            self._unsub_tiles()
+            self._unsub_tiles = None
         while self._unsubs:
             self._unsubs.pop()()
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Call `listener` when the page or the page list changes."""
+        """Call `listener` when the menu or the menu tree changes."""
         self._listeners.append(listener)
         return lambda: self._listeners.remove(listener)
 
@@ -130,27 +133,31 @@ class PanelController:
         for listener in list(self._listeners):
             listener()
 
-    @property
-    def caching(self) -> bool:
-        """Whether the device holds every page and pages through them itself."""
-        return 0 < len(self.pages) <= self.device_cache
-
     @callback
     def _save(self) -> None:
         self._store.async_delay_save(
-            lambda: {"page_index": self.page_index, "device_cache": self.device_cache}, 1
+            lambda: {
+                "screen": self.screen_index,
+                "device_cache": self.device_cache,
+                "tiles": self.per_screen,
+            },
+            1,
         )
 
-    @property
-    def page_titles(self) -> list[str]:
-        return [p.title for p in self.pages]
+    @callback
+    def _layout(self, per_screen: int) -> None:
+        self.per_screen = max(1, per_screen)
+        self.screens = build_screens(self.root, self.per_screen)
 
-    def find_page(self, title: str) -> int | None:
-        """Index of the first page with this title (case-insensitive)."""
+    def find_menu(self, title: str) -> int | None:
+        """Index of the first menu with this title (case-insensitive)."""
         wanted = title.strip().casefold()
         return next(
-            (i for i, p in enumerate(self.pages) if p.title.strip().casefold() == wanted), None
+            (i for i, m in enumerate(self.menus) if m.title.strip().casefold() == wanted), None
         )
+
+    def first_screen(self, menu_index: int) -> int:
+        return next(s.id for s in self.screens if s.menu_index == menu_index)
 
     async def async_show_message(self, title: str, body: str, seconds: int) -> None:
         """Full-screen message on the device."""
@@ -176,183 +183,162 @@ class PanelController:
         data = event.data
         if data.get("panel") != self.link.node_name:
             return
-        if data.get("type") == "ready":
+        kind = data.get("type")
+        if kind == "ready":
             _LOGGER.debug("%s ready (%s)", self.link.node_name, data)
             self.online = True
             self.hass.async_create_task(self._async_ready(data), eager_start=True)
-            return
-        if data.get("type") == "page":
+        elif kind == "page":
             self._handle_device_page(data.get("index"))
-            return
-        button, action = data.get("button"), data.get("action")
-        if button == "TOUCH" and action:
+        elif kind == "press":
             self.hass.async_create_task(
-                self.async_handle_touch(str(action), str(data.get("row", ""))), eager_start=True
+                self.async_press(str(data.get("tile", ""))), eager_start=True
             )
-            return
-        if button and action:
-            self.hass.async_create_task(
-                self.async_handle_button(str(button), str(action)), eager_start=True
-            )
+        # Raw button events are for automations; the device navigates itself.
 
-    async def async_handle_button(self, button: str, action: str) -> None:
-        """Apply the button table from the spec."""
-        if action == "click":
-            if button == "A":
-                await self.async_set_page(self.page_index - 1)
-            elif button == "C":
-                await self.async_set_page(self.page_index + 1)
-            elif button == "B":
-                await self._async_toggle()
-            return
-        if action == "repeat" and not self._repeat:
-            return
-        if action in ("hold", "repeat") and button in ("A", "C"):
-            await self._async_dim(-self._step if button == "A" else self._step)
-
-    async def async_handle_touch(self, action: str, row: str) -> None:
-        """Touch on a page row (touch boards only, see docs/protocol.md).
-
-        click: toggle the row's entity if its domain is toggleable. Anything else
-        (hold, other domains, unknown rows) is ignored for now.
-        """
-        entity_id = self._touch_entity(row)
-        if action != "click" or entity_id is None:
-            _LOGGER.debug("Ignoring touch %s on row %r", action, row)
-            return
-        if entity_id.split(".", 1)[0] not in TOGGLEABLE_DOMAINS:
-            _LOGGER.debug("Touched %s is not toggleable", entity_id)
-            return
-        await self.hass.services.async_call(
-            "homeassistant", "toggle", {"entity_id": entity_id}, blocking=False
+    @callback
+    def _check_version(self, data: dict[str, Any]) -> bool:
+        issue_id = f"firmware_{self.entry.entry_id}"
+        if str(data.get("v")) == str(PROTOCOL_VERSION):
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return True
+        _LOGGER.warning(
+            "%s runs ESP Panel firmware with protocol v%s; this integration needs v%s",
+            self.link.node_name, data.get("v"), PROTOCOL_VERSION,
         )
-
-    def _touch_entity(self, row: str) -> str | None:
-        """Entity for a TOUCH row id: an entity on one of this panel's pages, or a
-        row index on the current page (devices send the index for rows without an id)."""
-        if any(row in page.entity_ids for page in self.pages):
-            return row
-        if row.isdigit() and int(row) < len(self.page.entity_ids):
-            return self.page.entity_ids[int(row)]
-        return None
-
-    async def _async_toggle(self) -> None:
-        target = self.page.resolved_ok_target()
-        if target is None:
-            _LOGGER.debug("No OK target on page %s", self.page.title)
-            return
-        await self.hass.services.async_call(
-            "homeassistant", "toggle", {"entity_id": target}, blocking=False
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="firmware_outdated",
+            translation_placeholders={"panel": self.entry.title},
         )
-
-    async def _async_dim(self, step: int) -> None:
-        target = self.page.resolved_hold_target()
-        if target is None or not target.startswith("light."):
-            _LOGGER.debug("No light hold target on page %s", self.page.title)
-            return
-        await self.hass.services.async_call(
-            "light",
-            "turn_on",
-            {"entity_id": target, "brightness_step_pct": step},
-            blocking=False,
-        )
-
-    # ------------------------------------------------------------------ pages
+        return False
 
     async def _async_ready(self, data: dict[str, Any]) -> None:
-        """Device (re)connected: learn its cache size and send it everything."""
+        """Device (re)connected: learn its grid and cache size, send it everything."""
+        if not self._check_version(data):
+            return
         try:
             self.device_cache = max(0, int(data.get("cache") or 0))
         except ValueError:
             self.device_cache = 0
         try:
+            tiles = int(data.get("tiles") or DEFAULT_TILES_PER_SCREEN)
+        except ValueError:
+            tiles = DEFAULT_TILES_PER_SCREEN
+        if tiles != self.per_screen:
+            menu = self.menu_index
+            self._layout(tiles)
+            self.screen_index = self.first_screen(menu)
+        try:
             shown = int(data.get("index") or "")
         except ValueError:
             shown = None
-        # Follow pages the device switched to while HA could not hear it.
-        if self.caching and shown is not None and 0 <= shown < len(self.pages):
-            self._set_index(shown)
+        # Follow navigation the device did while HA could not hear it.
+        if shown is not None and 0 <= shown < len(self.screens):
+            self.screen_index = shown
         self._save()
         self._subscribe()
+        self._notify()
         await self.async_push_all()
 
     @callback
     def _handle_device_page(self, raw: Any) -> None:
-        """The device already shows this page; just follow it."""
+        """The device moved to this screen. Follow; send it if it may be stale."""
         try:
             index = int(raw)
         except (TypeError, ValueError):
             return
-        if not 0 <= index < len(self.pages):
-            return
-        if not self.caching:
-            # Device and HA disagree on the page list: take over again.
-            self.hass.async_create_task(self.async_set_page(index), eager_start=True)
+        if not 0 <= index < len(self.screens):
             return
         self._set_index(index)
+        if not self.caching:
+            self._dirty.discard(index)
+            self.hass.async_create_task(self._async_send(index), eager_start=True)
 
     @callback
     def _set_index(self, index: int) -> None:
-        if index == self.page_index:
+        if index == self.screen_index:
             return
-        self.page_index = index
+        menu_changed = self.screens[index].menu_index != self.menu_index
+        self.screen_index = index
         self._save()
         if not self.caching:
             self._subscribe()
-        self._notify()
+        if menu_changed:
+            self._notify()
 
-    async def async_set_page(self, index: int) -> None:
-        """Switch page (wrapping), persist it and push immediately."""
-        self._set_index(index % len(self.pages))
+    async def async_press(self, entity_id: str) -> None:
+        """A tile was activated on the device. Only entities on this panel count."""
+        if entity_id not in self.root.all_entity_ids():
+            _LOGGER.debug("Ignoring press on unknown tile %r", entity_id)
+            return
+        action = tile_action(self.hass.states.get(entity_id))
+        if action is None:
+            _LOGGER.debug("%s has no tile action", entity_id)
+            return
+        _, domain, service = action
+        await self.hass.services.async_call(
+            domain, service, {"entity_id": entity_id}, blocking=False
+        )
+
+    async def async_goto_menu(self, menu_index: int) -> None:
+        """Show a menu's first screen."""
+        index = self.first_screen(menu_index)
+        self._set_index(index)
         self._debouncer.async_cancel()
-        self._dirty.discard(self.page_index)
-        await self.async_push()
+        self._dirty.discard(index)
+        await self._async_send(index, show=True)
 
-    async def async_set_pages(self, pages: list[PageConfig]) -> None:
-        """Replace the page list (e.g. options or dashboard changed)."""
-        self.pages = pages
-        self.page_index %= len(pages)
+    async def async_set_root(self, root: MenuConfig) -> None:
+        """Replace the menu tree (e.g. options or dashboard changed)."""
+        menu = self.menu_index
+        self.root = root
+        self.menus = list(root.walk())
+        self._layout(self.per_screen)
+        self.screen_index = self.first_screen(menu) if menu < len(self.menus) else 0
+        self._save()
         self._subscribe()
         self._notify()
         await self.async_push_all()
 
     @callback
     def _subscribe(self) -> None:
-        """Track entities on the current page, or on every page while caching."""
-        if self._unsub_page:
-            self._unsub_page()
-            self._unsub_page = None
-        pages = self.pages if self.caching else [self.page]
-        entity_ids = {e for p in pages for e in p.entity_ids}
+        """Track entities on every screen while caching, else on the current one."""
+        if self._unsub_tiles:
+            self._unsub_tiles()
+            self._unsub_tiles = None
+        entity_ids = self.root.all_entity_ids() if self.caching else self.screen.entity_ids
         if entity_ids:
-            self._unsub_page = async_track_state_change_event(
-                self.hass, entity_ids, self._handle_page_state
+            self._unsub_tiles = async_track_state_change_event(
+                self.hass, entity_ids, self._handle_tile_state
             )
 
     @callback
-    def _handle_page_state(self, event: Event[EventStateChangedData]) -> None:
+    def _handle_tile_state(self, event: Event[EventStateChangedData]) -> None:
         entity_id = event.data["entity_id"]
         if self.caching:
-            self._dirty.update(i for i, p in enumerate(self.pages) if entity_id in p.entity_ids)
-        else:
-            self._dirty.add(self.page_index)
+            self._dirty.update(s.id for s in self.screens if entity_id in s.entity_ids)
+        elif entity_id in self.screen.entity_ids:
+            self._dirty.add(self.screen_index)
         self.hass.async_create_task(self._debouncer.async_call(), eager_start=True)
 
     async def _async_flush(self) -> None:
-        """Send pages whose entities changed (debounced)."""
+        """Send screens whose entities changed (debounced). Current screen last."""
         dirty, self._dirty = self._dirty, set()
         if not self.caching:
-            await self.async_push()
-            return
-        # Current page last (see async_push_all).
-        for index in sorted(dirty, key=lambda i: i == self.page_index):
-            if index < len(self.pages):
+            dirty &= {self.screen_index}
+        for index in sorted(dirty, key=lambda i: i == self.screen_index):
+            if index < len(self.screens):
                 await self._async_send(index)
 
     # ------------------------------------------------------------------ render + push
 
-    async def _async_translator(self, page: PageConfig) -> Translator:
-        domains = {e.split(".", 1)[0] for e in page.entity_ids}
+    async def _async_translator(self, entity_ids: set[str]) -> Translator:
+        domains = {e.split(".", 1)[0] for e in entity_ids}
         if not domains:
             return lambda *_: None
         strings = await async_get_translations(
@@ -385,58 +371,67 @@ class PanelController:
             return int(p)
         return None
 
-    async def async_render(self, index: int | None = None) -> str:
-        """Render a page (default: the current one) to a protocol v1 payload."""
-        if index is None:
-            index = self.page_index
-        page = self.pages[index]
-        translate = await self._async_translator(page)
-        rows = [
-            render_row(
-                self.hass.states.get(row.entity_id),
-                entity_id=row.entity_id,
-                label=row.label,
-                icon=row.icon,
-                translate=translate,
-                precision=self._precision(row.entity_id),
-                row_id=row.entity_id,
-            )
-            for row in page.rows
-        ]
-        many = len(self.pages) > 1
-        hints = {
-            "a": "<" if many else None,
-            "b": "Toggle" if page.resolved_ok_target() else None,
-            "c": ">" if many else None,
-        }
-        extra = {"cache": True, "show": index == self.page_index} if self.caching else None
+    async def async_render(
+        self, index: int | None = None, *, show: bool = False, reset: bool = False
+    ) -> str:
+        """Render a screen (default: the current one) to a protocol v2 payload."""
+        screen = self.screens[self.screen_index if index is None else index]
+        translate = await self._async_translator(screen.entity_ids)
+        tiles: list[dict[str, Any]] = []
+        for item in screen.items:
+            if isinstance(item, BackItem):
+                tiles.append({"back": True, "label": "Back", "icon": "back"})
+            elif isinstance(item, MenuItem):
+                tiles.append(
+                    {"label": item.menu.title, "icon": item.menu.icon or "folder", "go": item.target}
+                )
+            elif isinstance(item, NoticeItem):
+                tiles.append({"label": item.text, "color": "muted", "icon": "info"})
+            elif isinstance(item, TileConfig):
+                tiles.append(
+                    render_tile(
+                        self.hass.states.get(item.entity_id),
+                        entity_id=item.entity_id,
+                        label=item.label,
+                        icon=item.icon,
+                        translate=translate,
+                        precision=self._precision(item.entity_id),
+                    )
+                )
+        extra: dict[str, Any] = {}
+        if show:
+            extra["show"] = True
+        if reset:
+            extra["reset"] = True
         return build_payload(
-            title=page.title,
-            index=index,
-            count=len(self.pages),
-            rows=rows,
-            hints=hints,
-            notice=page.notice,
+            screen_id=screen.id,
+            count=len(self.screens),
+            title=screen.menu.title,
+            tiles=tiles,
+            page=screen.page,
+            pages=screen.pages,
+            prev=screen.prev,
+            next_=screen.next,
+            up=screen.up,
+            up_focus=screen.up_focus,
             extra=extra,
         )
 
     async def async_push(self) -> None:
-        """Send the current page to the device, unless it is offline."""
-        await self._async_send(self.page_index)
+        """Resend the current screen."""
+        await self._async_send(self.screen_index)
 
     async def async_push_all(self) -> None:
-        """Send every page when the device caches, else just the current one.
+        """Replace the device's screens: every screen when it can cache them
+        all, else just the current one. The first payload clears its cache; the
+        current screen goes last and is shown."""
+        self._dirty.clear()
+        order = [i for i in range(len(self.screens)) if i != self.screen_index] if self.caching else []
+        order.append(self.screen_index)
+        for n, index in enumerate(order):
+            await self._async_send(index, show=index == self.screen_index, reset=n == 0)
 
-        The current page goes last: firmware that ignores "show" then still ends
-        up drawing the right page.
-        """
-        if self.caching:
-            for index in range(len(self.pages)):
-                if index != self.page_index:
-                    await self._async_send(index)
-        await self._async_send(self.page_index)
-
-    async def _async_send(self, index: int) -> None:
+    async def _async_send(self, index: int, *, show: bool = False, reset: bool = False) -> None:
         if not self.online:
             _LOGGER.debug("%s offline; not pushing", self.link.node_name)
             return
@@ -444,7 +439,7 @@ class PanelController:
         if not self.hass.services.has_service(ESPHOME_DOMAIN, service):
             _LOGGER.debug("esphome.%s not registered yet", service)
             return
-        payload = await self.async_render(index)
+        payload = await self.async_render(index, show=show, reset=reset)
         try:
             await self.hass.services.async_call(
                 ESPHOME_DOMAIN, service, {"payload": payload}, blocking=True

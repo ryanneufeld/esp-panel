@@ -1,5 +1,7 @@
 # ESP Panel add-on: M5Stack BTC standing base with SHT30 (2020.5+ revision).
-# Exposes temperature and humidity to HA as normal ESPHome sensors.
+# Exposes temperature and humidity to HA as normal ESPHome sensors, and shows
+# them in the panel's title bar. The "Header climate" switch (a config entity
+# on the ESPHome device in HA) turns the title bar readout on and off.
 #
 # The SHT30 sits on the Core's internal I2C bus (SDA GPIO21, SCL GPIO22),
 # address 0x44. Don't add another 0x44 device (e.g. an ENV unit) on that bus.
@@ -25,7 +27,28 @@ sensor:
       accuracy_decimals: 1
       filters:
         - offset: ${btc_temp_offset}
+      on_value:
+        - lambda: id(hdr_temp) = x;
+        - component.update: disp
     humidity:
       name: Humidity
       id: btc_humidity
       accuracy_decimals: 0
+      on_value:
+        - lambda: id(hdr_hum) = x;
+        - component.update: disp
+
+switch:
+  - platform: template
+    name: Header climate
+    id: btc_header
+    icon: mdi:thermometer
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - lambda: id(hdr_show) = true;
+      - component.update: disp
+    on_turn_off:
+      - lambda: id(hdr_show) = false;
+      - component.update: disp

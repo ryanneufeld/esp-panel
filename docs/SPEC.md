@@ -1,5 +1,7 @@
 # ESP Panel — Spec
 
+> Historical: this is the original 1.x spec (row pages, protocol v1). Since 2.0 the panel shows tile menus; [protocol.md](protocol.md) describes protocol v2 and the README the current behaviour.
+
 Working name: **ESP Panel** (`esp_panel`). Rename freely; keep the domain, event and action names consistent if you do.
 
 A small Home Assistant UI for cheap ESP32 displays with physical buttons, starting with the M5Stack Basic Core v2.7. Pages are configured in Home Assistant, either through the integration's options UI or by pointing at a normal HA dashboard. The firmware is generic and is flashed once.

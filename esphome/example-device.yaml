@@ -6,10 +6,10 @@ substitutions:
 
 packages:
   # Core package first, board second (board substitutions override layout defaults).
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v1.1.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v1.1.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.0.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.0.0
   # Optional: BTC standing base with SHT30 (temperature + humidity)
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v1.1.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.0.0
 
 api:
   encryption:

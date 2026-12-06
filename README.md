@@ -1,29 +1,49 @@
 # ESP Panel
 
-Home Assistant pages on cheap ESP32 displays with physical buttons. Flash the
-firmware once; choose what the panel shows from Home Assistant.
+Home Assistant tile menus on cheap ESP32 displays with physical buttons. Flash
+the firmware once; choose what the panel shows from Home Assistant.
 
-![Panel page](docs/images/page.png)
+![Home menu](docs/images/menu.png) ![Submenu with Back tile](docs/images/submenu.png)
 
 Supported hardware: **M5Stack Basic Core** (v2.7), optionally on the
 **BTC standing base** (SHT30 temperature and humidity). Experimental:
 **M5Stack Core2** with touch (see [Touch boards](#touch-boards-experimental-untested-on-hardware)).
 
-> Status: v1.0. Protocol v1 is stable.
+> Status: v2.0. Protocol v2 (tile menus). Firmware and integration must both
+> be 2.x; see [Upgrading from 1.x](#upgrading-from-1x).
 
 ## How it works
 
-- **Firmware** (ESPHome package): draws pages it receives and reports button presses.
-- **Integration** (`esp_panel`): decides what each page shows, follows entity
-  state changes, and handles the buttons.
-- **Instant paging:** with up to 12 pages, HA keeps every page on the panel,
-  so A/C switch pages immediately, even when Home Assistant is slow.
+- **Menus of tiles**, 6 per screen (3×2) or 9 (3×3). A tile is an entity
+  (state, colour, brightness bar) or a submenu. Menus nest as deep as you like;
+  every submenu starts with a **Back** tile.
+- **Firmware** (ESPHome package): moves the focus, pages through long menus
+  and opens submenus by itself, so navigation is instant. It holds up to 24
+  screens; bigger menu trees still work, with a short "Loading…" now and then.
+- **Integration** (`esp_panel`): builds the menus, keeps tiles current, and
+  acts when you press a tile.
 
 | Button | Click | Hold |
 |---|---|---|
-| A (left) | Previous page | Dim the page's light |
-| B (middle) | Toggle the page's first toggleable entity | — |
-| C (right) | Next page | Brighten the page's light |
+| A (left) | Focus the previous tile (pages back at the start) | Keep moving |
+| B (middle) | Open / Back / act on the focused tile | Back to the parent menu |
+| C (right) | Focus the next tile (pages on at the end) | Keep moving |
+
+What B does on an entity tile (the footer shows it): **Toggle** for lights,
+switches, fans, covers, input booleans, automations, media players, sirens and
+humidifiers; **Run** for scenes and scripts; **Press** for buttons; **Lock** for
+an unlocked lock (the panel never unlocks). Other tiles only show their state.
+Any button dismisses a message.
+
+For a 3×3 grid, add to your device file:
+
+```yaml
+substitutions:
+  ep_tile_rows: "3"
+  ep_icon_size: "24"
+```
+
+![3×3 grid](docs/images/menu-3x3.png)
 
 ## Quick start
 
@@ -46,10 +66,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v1.1.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v1.1.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.0.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.0.0
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v1.1.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.0.0
 
 api:
   encryption:
@@ -84,40 +104,42 @@ and restart.
 ### 3. Add the panel
 
 **Settings → Devices & services → Add integration → ESP Panel**, pick the
-ESPHome device, then choose where pages come from:
+ESPHome device, then choose where menus come from:
 
-- **Dashboard**: pick a dashboard; each view becomes a page (see the rules
+- **Dashboard**: pick a dashboard; each view becomes a menu (see the rules
   below). Edit the dashboard and the panel follows within a second or two.
-- **Manual**: build pages in the integration's **Configure** dialog.
+- **Manual**: build menus in the integration's **Configure** dialog.
 
-You can switch later under **Configure → Page source**.
+You can switch later under **Configure → Menu source**.
 
-### Manual pages
+### Manual menus
 
-Open **Configure** to edit pages:
+Open **Configure** to edit menus:
 
-- **Add a page**: a title and up to six entities.
-- **Edit a page**: rename it, add rows, reorder or delete pages, and choose what
-  B toggles and what holding A/C dims (defaults: first toggleable row, first light).
-- **Edit a row**: change the entity, set a short label, pick an icon, reorder or delete it.
-- **Button settings**: brightness step and whether holding keeps dimming.
+- **Add a menu**: a title, where it lives (top level or inside another menu),
+  and its entities (up to 48; the panel pages through them).
+- **Edit a menu**: rename it, pick the icon its tile shows in the parent menu,
+  move it into another menu, add tiles, reorder or delete menus. Deleting a
+  menu moves its submenus up one level.
+- **Edit a tile**: change the entity, set a short label, pick an icon, reorder or delete it.
 
-Choose **Save** to apply; the panel updates immediately.
+With one top-level menu, it is the panel's home screen. With several, the home
+screen ("Home") shows a tile for each. Choose **Save** to apply; the panel
+updates immediately.
 
-### Dashboard pages
+### Dashboard menus
 
 | Dashboard | Panel |
 |---|---|
-| Each view, in order | One page, titled with the view title |
+| The dashboard | Home menu titled with the dashboard title, one tile per view. A dashboard with one view uses that view as home |
+| Each view, in order | A submenu titled with the view title; the view's icon on its tile when the panel has a match |
 | View with `visible: false`, or a path starting with `_` | Skipped |
 | Sections views | Cards are read section by section |
 | Vertical/horizontal stack and grid cards | Their cards are read in order |
-| Entities card rows (`entity`, `name`, `icon`) | One row each |
-| Tile card, Button card with an `entity` | One row each |
-| Headings and all other cards | Ignored (turn on **Debug** in Button settings to see how many) |
-| More than 6 rows in a view | Continues on extra pages: "Home", "Home 2", … (up to 5 pages) |
-| B button | Toggles the first Tile/Button card's entity (or its `tap_action` entity) if toggleable, else the page's first toggleable row |
-| Hold A/C | Dims the page's first light |
+| Entities card rows (`entity`, `name`, `icon`) | One tile each |
+| Tile card, Button card with an `entity` | One tile each |
+| Headings and all other cards | Ignored (turn on **Debug** in Settings to see how many) |
+| More than 48 tiles in a view | The rest are dropped (logged) |
 
 Only dashboards you have edited at least once work: an auto-generated
 Overview must be taken over (**Edit dashboard**) first. If a dashboard can't be
@@ -129,17 +151,24 @@ Assistant update breaks this, please open an issue.
 
 Each panel gets a small device (shown under its ESPHome device) with:
 
-- `sensor.<panel>_page`: title of the current page; attributes `index`
-  (from 0), `count` and `pages` (all titles).
-- `select.<panel>_go_to_page`: pick a page from the UI or an automation.
+- `sensor.<panel>_menu`: title of the current menu; attributes `index`
+  (from 0), `count`, `pages` (all menu titles, home first, depth-first), and
+  `screen`, `page`, `page_count` for paging inside the menu.
+- `select.<panel>_go_to_menu`: open a menu from the UI or an automation.
+
+(Panels set up before 2.0 keep their entity ids, `…_page` and `…_go_to_page`.)
 
 Services:
 
 | Service | Fields | What it does |
 |---|---|---|
-| `esp_panel.goto_page` | `panel`, `index` *or* `title` | Switch page |
-| `esp_panel.show_message` | `panel`, `title`, `body`, `seconds` | Full-screen message, then back to the page |
-| `esp_panel.refresh` | `panel` | Send the current page again |
+| `esp_panel.goto_page` | `panel`, `index` *or* `title` | Open a menu (index as in the sensor's `pages`) |
+| `esp_panel.show_message` | `panel`, `title`, `body`, `seconds` | Full-screen message until it times out or a button is pressed |
+| `esp_panel.refresh` | `panel` | Send all menus again |
+
+The device also fires `esphome.esp_panel` events for every raw button click,
+hold, repeat and release (see [`docs/protocol.md`](docs/protocol.md)), if you
+want automations on top.
 
 ```yaml
 # Flash a message when the doorbell rings
@@ -156,9 +185,13 @@ actions:
 
 [`esphome/addons/m5stack-btc-base.yaml`](esphome/addons/m5stack-btc-base.yaml)
 adds Temperature and Humidity sensors from the base's SHT30 (I2C 0x44 on
-GPIO21/22). The Core warms the base, so set `btc_temp_offset` (for example
-`"-3.0"`) after checking against a reference thermometer. The older DHT12
-revision is not supported.
+GPIO21/22), and shows them in the title bar of every screen (`21.9°  48%`).
+A **Header climate** switch on the ESPHome device (under Configuration) turns
+the title bar readout on and off; it remembers its setting.
+
+The Core warms the base, so set `btc_temp_offset` (for example `"-3.0"`) after
+checking against a reference thermometer. The older DHT12 revision is not
+supported.
 
 ## Touch boards (experimental, untested on hardware)
 
@@ -174,15 +207,14 @@ packages:
 
 - The three circles under the screen, and the footer hint strip just above
   them, act as buttons A / B / C (click, hold and repeat work as on the Basic).
-- Tap a row to toggle its entity (lights, switches, fans, covers, input
-  booleans and the other domains B can toggle). Other rows, and holding a row,
-  do nothing for now.
+- Tap a tile to focus and activate it, like B: open a submenu, go back, or
+  toggle / run / press its entity. A long touch only focuses it.
 - The board file powers the display and sets the backlight by writing the
   AXP192/AXP2101 registers directly, following M5Stack's M5GFX library. If the
   screen stays dark, check the log for `PMIC:` and please open an issue.
 
 [`esphome/dev-device-core2.yaml`](esphome/dev-device-core2.yaml) is a local
-example. Event details: [`docs/protocol.md`](docs/protocol.md#touch-boards-experimental).
+example. Details: [`docs/protocol.md`](docs/protocol.md#touch-boards-experimental).
 
 ## Troubleshooting
 
@@ -191,9 +223,22 @@ example. Event details: [`docs/protocol.md`](docs/protocol.md#touch-boards-exper
 | "Waiting for Home Assistant…" stays on screen | Add the ESP Panel integration for the device. Check that HA actions are allowed (above). |
 | Setup says `esphome.<node>_set_page` doesn't exist | The device isn't running the ESP Panel package yet, or hasn't reconnected. |
 | "Dashboard unavailable" | See **Settings → Repairs**. Pick another dashboard, or take over the auto-generated one. |
-| Buttons do nothing | Allow HA actions on the ESPHome entry. B needs a toggleable entity on the page; hold needs a light. |
-| Red unplugged icon in the title bar | The device lost its API connection. It keeps the last page until HA reconnects. |
+| Moving works but B on a tile does nothing | Allow HA actions on the ESPHome entry (above). Sensors and other display-only tiles have no B action (no footer hint). |
+| "Loading…" that never ends | HA can't reach the panel. Hold B to go back home. |
+| Red unplugged icon in the title bar | The device lost its API connection. It keeps the last screen until HA reconnects. |
+| Repair "ESP Panel firmware needs an update" | Flash the device with the 2.x `esp_panel` package. |
 | Colours look inverted | Set `invert_colors: false` on the display (some panel revisions differ). |
+
+## Upgrading from 1.x
+
+2.0 replaces the row pages with tile menus; the device and HA speak protocol
+v2. Update both: the integration in HACS, and the `@v…` tag of the packages in
+your device file (then flash). Until both are 2.x the panel shows "Waiting for
+Home Assistant…", and HA raises a repair issue for old firmware.
+
+Your pages carry over as menus. With one page it becomes the home screen; with
+several, home shows a tile for each. The old B-toggle / hold-dim targets and
+the brightness settings are gone: B acts on the focused tile.
 
 ## Protocol
 

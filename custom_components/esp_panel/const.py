@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "esp_panel"
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 2
 
 # Device -> HA event. ESPHome requires the "esphome." prefix.
 EVENT_PANEL: Final = "esphome.esp_panel"
@@ -26,26 +26,32 @@ CONF_ROWS: Final = "rows"
 CONF_ENTITY: Final = "entity"
 CONF_LABEL: Final = "label"
 CONF_ICON: Final = "icon"
-CONF_OK_TARGET: Final = "ok_target"
-CONF_HOLD_TARGET: Final = "hold_target"
-CONF_BRIGHTNESS_STEP: Final = "brightness_step"
-CONF_REPEAT: Final = "repeat"
+CONF_PAGE_ID: Final = "id"
+CONF_PARENT: Final = "parent"
 
-DEFAULT_BRIGHTNESS_STEP: Final = 10
-DEFAULT_REPEAT: Final = True
+# Tiles per menu (a menu pages over as many screens as it needs)
+MAX_TILES: Final = 48
+# Tiles per screen until the device reports its grid in the ready event
+DEFAULT_TILES_PER_SCREEN: Final = 6
 
-# Device limits (M5Stack Basic, 320x240)
-MAX_ROWS: Final = 6
-MAX_TITLE_LEN: Final = 24
-MAX_LABEL_LEN: Final = 14
-MAX_VALUE_LEN: Final = 10
+# Payload limits. The device clips labels and values to the tile width.
+MAX_TITLE_LEN: Final = 32
+MAX_LABEL_LEN: Final = 32
+MAX_VALUE_LEN: Final = 16
 MAX_PAYLOAD_BYTES: Final = 2048
 
 PUSH_DEBOUNCE: Final = 0.15
 
-ICONS: Final = ("bulb", "door", "lock", "temp", "fan", "none")
+# Glyphs the firmware has (esphome/esp_panel.yaml). Entity tiles pick one
+# automatically; menus default to "folder".
+ICONS: Final = (
+    "bulb", "door", "garage", "window", "lock", "unlock", "temp", "humidity", "fan",
+    "power", "plug", "flash", "play", "scene", "button", "blinds", "speaker", "tv",
+    "motion", "person", "alarm", "vacuum", "bell", "info", "folder", "home", "sofa",
+    "bed", "kitchen", "bath", "office", "car", "garden", "cog", "none",
+)
 
-# Domains homeassistant.toggle handles well enough for the OK button.
+# Domains homeassistant.toggle handles well enough for the B button.
 TOGGLEABLE_DOMAINS: Final = frozenset(
     {
         "automation",

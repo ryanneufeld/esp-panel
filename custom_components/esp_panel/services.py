@@ -69,7 +69,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def goto_page(call: ServiceCall) -> None:
         controller = _controller(hass, call)
         if "title" in call.data:
-            index = controller.find_page(call.data["title"])
+            index = controller.find_menu(call.data["title"])
             if index is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -78,18 +78,18 @@ def async_register_services(hass: HomeAssistant) -> None:
                 )
         else:
             index = call.data["index"]
-            if index >= len(controller.pages):
+            if index >= len(controller.menus):
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="unknown_page",
                     translation_placeholders={"page": str(index)},
                 )
-        await controller.async_set_page(index)
+        await controller.async_goto_menu(index)
 
     async def refresh(call: ServiceCall) -> None:
         controller = _controller(hass, call)
         controller.online = True
-        await controller.async_push()
+        await controller.async_push_all()
 
     hass.services.async_register(DOMAIN, "show_message", show_message, SHOW_MESSAGE_SCHEMA)
     hass.services.async_register(DOMAIN, "goto_page", goto_page, GOTO_PAGE_SCHEMA)

@@ -35,7 +35,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EspPanelConfigEntry) -> 
     source = create_source(hass, entry)
     controller = PanelController(hass, entry, link, await source.async_load())
     await controller.async_start()
-    source.async_listen(controller.async_set_pages)
+    source.async_listen(controller.async_set_root)
     entry.runtime_data = controller
     entry.async_on_unload(source.async_stop)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
@@ -58,5 +58,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: EspPanelConfigEntry) ->
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: EspPanelConfigEntry) -> None:
-    """Rebuild source and pages. The page index is kept in storage."""
+    """Rebuild source and menus. The current screen is kept in storage."""
     await hass.config_entries.async_reload(entry.entry_id)

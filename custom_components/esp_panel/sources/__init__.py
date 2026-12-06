@@ -1,4 +1,4 @@
-"""Page sources: where a panel's pages come from."""
+"""Menu sources: where a panel's menu tree comes from."""
 
 from __future__ import annotations
 
@@ -17,19 +17,19 @@ from ..const import (
     SOURCE_DASHBOARD,
     SOURCE_MANUAL,
 )
-from ..model import PageConfig
+from ..model import MenuConfig
 from .dashboard import (
     DEFAULT_DASHBOARD,
     DashboardError,
     async_load_dashboard,
     dashboard_key,
-    pages_from_dashboard,
+    menu_from_dashboard,
 )
-from .manual import pages_from_options
+from .manual import menu_from_options
 
 _LOGGER = logging.getLogger(__name__)
 
-PagesCallback = Callable[[list[PageConfig]], Awaitable[None]]
+MenuCallback = Callable[[MenuConfig], Awaitable[None]]
 
 EVENT_LOVELACE_UPDATED = "lovelace_updated"
 
@@ -43,18 +43,18 @@ def entry_dashboard(entry: ConfigEntry) -> str:
     return entry.options.get(CONF_DASHBOARD) or entry.data.get(CONF_DASHBOARD) or DEFAULT_DASHBOARD
 
 
-def placeholder(notice: str) -> list[PageConfig]:
-    return [PageConfig(title="ESP Panel", notice=notice)]
+def placeholder(notice: str) -> MenuConfig:
+    return MenuConfig(title="ESP Panel", notice=notice)
 
 
 class PageSource:
-    """Base: produce pages, and call back when they change."""
+    """Base: produce the menu tree, and call back when it changes."""
 
-    async def async_load(self) -> list[PageConfig]:
+    async def async_load(self) -> MenuConfig:
         raise NotImplementedError
 
     @callback
-    def async_listen(self, on_change: PagesCallback) -> None:
+    def async_listen(self, on_change: MenuCallback) -> None:
         """Start watching for changes. Default: none."""
 
     @callback
@@ -63,17 +63,17 @@ class PageSource:
 
 
 class ManualSource(PageSource):
-    """Pages from the options editor. Option changes reload the entry."""
+    """Menus from the options editor. Option changes reload the entry."""
 
     def __init__(self, entry: ConfigEntry) -> None:
         self.entry = entry
 
-    async def async_load(self) -> list[PageConfig]:
-        return pages_from_options(self.entry.options)
+    async def async_load(self) -> MenuConfig:
+        return menu_from_options(self.entry.options)
 
 
 class DashboardSource(PageSource):
-    """Pages from a Lovelace dashboard, rebuilt when it is saved."""
+    """Menus from a Lovelace dashboard, rebuilt when it is saved."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
@@ -85,7 +85,7 @@ class DashboardSource(PageSource):
     def _issue_id(self) -> str:
         return f"dashboard_{self.entry.entry_id}"
 
-    async def async_load(self) -> list[PageConfig]:
+    async def async_load(self) -> MenuConfig:
         try:
             config = await async_load_dashboard(self.hass, self.key)
         except DashboardError as err:
@@ -105,13 +105,13 @@ class DashboardSource(PageSource):
             )
             return placeholder("Dashboard unavailable")
         ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
-        pages = pages_from_dashboard(
+        menu = menu_from_dashboard(
             config, debug=bool(self.entry.options.get(CONF_DEBUG)), name=self.key
         )
-        return pages or placeholder("Dashboard has no usable views")
+        return menu or placeholder("Dashboard has no usable views")
 
     @callback
-    def async_listen(self, on_change: PagesCallback) -> None:
+    def async_listen(self, on_change: MenuCallback) -> None:
         async def _updated(event: Event) -> None:
             if dashboard_key(event.data.get("url_path")) == self.key:
                 await on_change(await self.async_load())

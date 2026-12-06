@@ -2,18 +2,17 @@
 
 Mapping rules (also in the README):
 
-- Each view, in order, becomes a page titled with the view title.
+- Each view, in order, becomes a menu titled with the view title, shown as a
+  tile on the root menu (titled with the dashboard title, else "Home"). A
+  dashboard with a single usable view uses that view as the root.
+- The view's icon becomes the menu tile's icon when the panel has a match.
 - Views with `visible: false` (or an empty list) or a path starting with `_` are skipped.
 - `sections` views: cards are walked through `sections[].cards[]` in order.
 - Stack and grid cards are walked into.
 - Entities card rows (string or `{entity, name, icon}`), Tile cards and Button
-  cards with an `entity` give one row each. Other cards are ignored.
-- More than 6 rows: the view continues on extra pages ("Home", "Home 2", ...),
-  up to 5 pages per view. Rows beyond that are dropped with a warning.
-- B toggles the entity of the first Tile or Button card (its `tap_action`
-  entity if set) when it is toggleable and on that page, else the first
-  toggleable row of the page.
-- Holding A/C dims the first light on the page.
+  cards with an `entity` give one tile each. Other cards are ignored.
+- The device pages through long menus by itself; tiles beyond 48 per view are
+  dropped with a warning.
 
 Loading uses the Lovelace integration's internal dashboard objects. That is not
 a public API, so all access is isolated in `async_load_dashboard` and
@@ -29,31 +28,62 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from ..const import MAX_ROWS, TOGGLEABLE_DOMAINS
-from ..model import PageConfig, RowConfig
+from ..const import MAX_TILES
+from ..model import MenuConfig, TileConfig
 
 _LOGGER = logging.getLogger(__name__)
 
 # Key used in options for the default dashboard (url_path None in Lovelace).
 DEFAULT_DASHBOARD = "lovelace"
 
-MAX_PAGES_PER_VIEW = 5
-
 STACK_CARDS = frozenset({"vertical-stack", "horizontal-stack", "grid"})
 ROW_CARDS = frozenset({"tile", "button"})
 
-# MDI icon name fragments -> built-in glyphs.
+# MDI icon name fragments -> built-in glyphs, first match wins.
 MDI_GLYPHS = (
     ("lightbulb", "bulb"),
     ("lamp", "bulb"),
     ("ceiling-light", "bulb"),
-    ("garage", "door"),
+    ("garage", "garage"),
     ("door", "door"),
     ("gate", "door"),
+    ("window", "window"),
+    ("lock-open", "unlock"),
     ("lock", "lock"),
     ("thermometer", "temp"),
     ("thermostat", "temp"),
+    ("water-percent", "humidity"),
     ("fan", "fan"),
+    ("power-plug", "plug"),
+    ("power", "power"),
+    ("flash", "flash"),
+    ("lightning", "flash"),
+    ("blinds", "blinds"),
+    ("curtains", "blinds"),
+    ("speaker", "speaker"),
+    ("television", "tv"),
+    ("motion", "motion"),
+    ("account", "person"),
+    ("shield", "alarm"),
+    ("robot-vacuum", "vacuum"),
+    ("bell", "bell"),
+    ("sofa", "sofa"),
+    ("bed", "bed"),
+    ("silverware", "kitchen"),
+    ("fridge", "kitchen"),
+    ("stove", "kitchen"),
+    ("shower", "bath"),
+    ("bathtub", "bath"),
+    ("toilet", "bath"),
+    ("desk", "office"),
+    ("laptop", "office"),
+    ("monitor", "office"),
+    ("car", "car"),
+    ("flower", "garden"),
+    ("tree", "garden"),
+    ("leaf", "garden"),
+    ("cog", "cog"),
+    ("home", "home"),
 )
 
 
@@ -117,8 +147,7 @@ async def async_load_dashboard(hass: HomeAssistant, key: str) -> dict[str, Any]:
 
 @dataclass
 class _ViewScan:
-    rows: list[RowConfig] = field(default_factory=list)
-    ok_target: str | None = None
+    rows: list[TileConfig] = field(default_factory=list)
     ignored: int = 0
 
 
@@ -133,10 +162,10 @@ def _name(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _row(entity: Any, name: Any = None, icon: Any = None) -> RowConfig | None:
+def _row(entity: Any, name: Any = None, icon: Any = None) -> TileConfig | None:
     if not isinstance(entity, str) or "." not in entity:
         return None
-    return RowConfig(entity_id=entity, label=_name(name), icon=_glyph(icon))
+    return TileConfig(entity_id=entity, label=_name(name), icon=_glyph(icon))
 
 
 def _view_cards(view: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -168,12 +197,6 @@ def _scan_card(card: dict[str, Any], scan: _ViewScan) -> None:
         return
     if card_type in ROW_CARDS and (row := _row(card.get("entity"), card.get("name"), card.get("icon"))):
         scan.rows.append(row)
-        if scan.ok_target is None:
-            tap = card.get("tap_action") or {}
-            target = tap.get("entity") if isinstance(tap, dict) else None
-            target = target if isinstance(target, str) else row.entity_id
-            if target.split(".", 1)[0] in TOGGLEABLE_DOMAINS:
-                scan.ok_target = target
         return
     if card_type != "heading":  # section headings are expected; don't count them
         scan.ignored += 1
@@ -186,11 +209,11 @@ def _skip_view(view: dict[str, Any]) -> bool:
     return str(view.get("path") or "").startswith("_")
 
 
-def pages_from_dashboard(
+def menu_from_dashboard(
     config: dict[str, Any], *, debug: bool = False, name: str = "dashboard"
-) -> list[PageConfig]:
-    """Map a dashboard config to pages. May return an empty list."""
-    pages: list[PageConfig] = []
+) -> MenuConfig | None:
+    """Map a dashboard config to a menu tree. None if no view is usable."""
+    views: list[MenuConfig] = []
     for number, view in enumerate(config.get("views") or [], 1):
         if not isinstance(view, dict) or _skip_view(view):
             continue
@@ -198,29 +221,22 @@ def pages_from_dashboard(
         for card in _view_cards(view):
             _scan_card(card, scan)
         title = str(view.get("title") or view.get("path") or f"View {number}")
-        limit = MAX_ROWS * MAX_PAGES_PER_VIEW
-        if len(scan.rows) > limit:
+        if len(scan.rows) > MAX_TILES:
             _LOGGER.warning(
-                "View '%s' of %s has %d rows; the panel shows the first %d",
-                title, name, len(scan.rows), limit,
+                "View '%s' of %s has %d tiles; the panel shows the first %d",
+                title, name, len(scan.rows), MAX_TILES,
             )
-        chunks = [
-            tuple(scan.rows[i : i + MAX_ROWS]) for i in range(0, min(len(scan.rows), limit), MAX_ROWS)
-        ] or [()]
-        notice = f"{scan.ignored} cards ignored" if debug and scan.ignored else None
-        for part, rows in enumerate(chunks, 1):
-            entity_ids = {r.entity_id for r in rows}
-            ok = scan.ok_target if scan.ok_target in entity_ids else None
-            if ok is None and part == 1 and scan.ok_target:
-                ok = scan.ok_target  # tap_action entity not shown as a row
-            first_light = next((r.entity_id for r in rows if r.entity_id.startswith("light.")), None)
-            pages.append(
-                PageConfig(
-                    title=title if part == 1 else f"{title} {part}",
-                    rows=rows,
-                    ok_target=ok,
-                    hold_target=first_light,
-                    notice=notice,
-                )
+        views.append(
+            MenuConfig(
+                title=title,
+                tiles=tuple(scan.rows[:MAX_TILES]),
+                icon=_glyph(view.get("icon")),
+                notice=f"{scan.ignored} cards ignored" if debug and scan.ignored else None,
             )
-    return pages
+        )
+    if not views:
+        return None
+    if len(views) == 1:
+        return views[0]
+    title = config.get("title")
+    return MenuConfig(title=title if isinstance(title, str) and title else "Home", menus=tuple(views))

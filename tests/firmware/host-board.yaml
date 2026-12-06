@@ -60,6 +60,18 @@ api:
         - lambda: |-
             auto *b = btn == "A" ? id(btn_a) : btn == "B" ? id(btn_b) : id(btn_c);
             b->publish_state(pressed);
+    # Stand-in for an add-on that feeds the title bar climate readout
+    - action: sim_header
+      variables:
+        temp: float
+        hum: float
+        show: bool
+      then:
+        - lambda: |-
+            id(hdr_temp) = temp;
+            id(hdr_hum) = hum;
+            id(hdr_show) = show;
+        - component.update: disp
     - action: snapshot
       variables:
         filename: string

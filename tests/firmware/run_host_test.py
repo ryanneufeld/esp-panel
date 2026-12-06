@@ -1,16 +1,21 @@
 """Drive the host build of the ESP Panel firmware over the ESPHome API.
 
-Checks the v1 protocol end to end without hardware:
-  - `ready` event after connect
-  - `set_page` rendering (BMP snapshots for visual review)
-  - `show_message` overlay and timeout
-  - button click / hold / repeat / release events
-  - touch (addons/touch.yaml, via `sim_touch`): row taps -> TOUCH events with
-    rows[].id, footer zones -> A/B/C events
+Checks protocol v2 end to end without hardware:
+  - `ready` event after connect (cache size, tiles per screen)
+  - `set_page` screens (BMP snapshots for visual review)
+  - focus movement, automatic paging, submenus, Back tile, hold B = back
+  - `page` and `press` events, raw button events
+  - screen cache: loading state, reset
+  - `show_message` overlay, timeout and dismiss
+  - touch (addons/touch.yaml, via `sim_touch`): tile taps, footer zones
 
 Usage:
   esphome compile tests/firmware/host-test.yaml
   python tests/firmware/run_host_test.py [--out DIR]
+
+  # 3x3 grid, snapshots only:
+  esphome compile tests/firmware/host-test-9.yaml
+  python tests/firmware/run_host_test.py --grid9
 
 Needs `aioesphomeapi` (installed with esphome).
 """
@@ -28,82 +33,86 @@ import sys
 from aioesphomeapi import APIClient, HomeassistantServiceCall
 
 HERE = Path(__file__).resolve().parent
-PROGRAM = HERE / ".esphome/build/esp-panel-test/.pioenvs/esp-panel-test/program"
+BUILD = HERE / ".esphome/build/{0}/.pioenvs/{0}/program"
 EVENT = "esphome.esp_panel"
-PANEL = "esp-panel-test"
 
-PAGE_FULL = {
-    "v": 1,
-    "title": "Garage",
-    "index": 0,
-    "count": 3,
-    "rows": [
-        {"label": "Lights", "value": "On", "color": "warn", "level": 60, "icon": "bulb"},
-        {"label": "Door", "value": "Closed", "color": "ok", "icon": "door"},
-        {"label": "Front lock", "value": "Unlocked", "color": "alert", "icon": "lock"},
-        {"label": "Temp", "value": "4.5", "unit": "°C", "icon": "temp"},
-        {"label": "Fan", "value": "Off", "color": "muted", "icon": "fan", "level": 0},
-        {"label": "Humidity", "value": "48", "unit": "%"},
-        {"label": "Seventh row", "value": "dropped"},
+# Screen ids: 0 = root, 1-2 = Garage (two pages), 3 = Climate, 4 = never sent.
+COUNT = 5
+
+
+def screen(sid: int, **fields) -> dict:
+    return {"v": 2, "id": sid, "count": COUNT, **fields}
+
+
+ROOT = screen(
+    0,
+    title="Home",
+    tiles=[
+        {"label": "Garage", "icon": "garage", "go": 1},
+        {"label": "Climate", "icon": "temp", "go": 3},
+        {"label": "Porch light", "value": "On", "color": "warn", "level": 60, "icon": "bulb",
+         "id": "light.porch", "act": "Toggle"},
+        {"label": "Front door lock", "value": "Unlocked", "color": "alert", "icon": "unlock",
+         "id": "lock.front", "act": "Lock"},
+        {"label": "Office", "icon": "office", "go": 4},
+        {"label": "Outside", "value": "-4.5", "unit": "°C", "icon": "temp", "id": "sensor.outside"},
+        {"label": "Seventh tile", "value": "dropped"},
     ],
-    "hints": {"a": "<", "b": "Toggle", "c": ">"},
-    "notice": None,
-    "future_field": {"ignored": True},
-}
-
-PAGE_NOTICE = {
-    "v": 1,
-    "title": "A very long page title that must be clipped",
-    "index": 2,
-    "count": 12,
-    "rows": [
-        {"label": "Kitchen ceiling light", "value": "On", "color": "warn", "level": 100, "icon": "bulb"},
-        {"label": "Hallway", "value": "Off", "color": "ok", "level": 0},
+    future_field={"ignored": True},
+)
+GARAGE_1 = screen(
+    1, title="Garage", page=0, pages=2, prev=2, next=2, up=0, up_focus=0,
+    tiles=[
+        {"back": True, "label": "Back", "icon": "back"},
+        {"label": "Lights", "value": "On", "color": "warn", "level": 100, "icon": "bulb",
+         "id": "light.garage", "act": "Toggle"},
+        {"label": "Garage door", "value": "Closed", "color": "ok", "icon": "garage",
+         "id": "cover.garage", "act": "Toggle"},
+        {"label": "Freezer temperature", "value": "-18.2", "unit": "°C", "icon": "temp"},
+        {"label": "Fan", "value": "Off", "color": "ok", "icon": "fan", "level": 0,
+         "id": "fan.garage", "act": "Toggle"},
+        {"label": "Power", "value": "1234.5678", "unit": "W", "icon": "flash"},
+    ],
+)
+GARAGE_2 = screen(
+    2, title="Garage", page=1, pages=2, prev=1, next=1, up=0, up_focus=0,
+    tiles=[
+        {"label": "Motion", "value": "Clear", "color": "ok", "icon": "motion"},
         {"label": "Sensor", "value": "—", "color": "muted"},
-        {"label": "Power", "value": "1234567890123", "unit": "W"},
-        {"label": "Garage door", "value": "Open", "color": "warn", "icon": "door"},
-        {"label": "Smoke", "value": "Detected", "color": "alert"},
     ],
-    "hints": {"a": "<", "b": None, "c": ">"},
-    "notice": "Unavailable",
-}
-
-
-PAGE_TOUCH = {
-    "v": 1,
-    "title": "Touch",
-    "index": 0,
-    "count": 2,
-    "rows": [
-        {"id": "light.garage", "label": "Garage", "value": "On", "color": "warn", "level": 60, "icon": "bulb"},
-        {"id": "switch.fan", "label": "Fan", "value": "Off", "color": "ok", "icon": "fan"},
-        {"label": "No id", "value": "1"},
+)
+CLIMATE = screen(
+    3, title="Climate", up=0, up_focus=1,
+    tiles=[
+        {"back": True, "label": "Back", "icon": "back"},
+        {"label": "Living room", "value": "21.5", "unit": "°C", "icon": "temp"},
+        {"label": "Humidity", "value": "48", "unit": "%", "icon": "humidity"},
     ],
-    "hints": {"a": "<", "b": "Toggle", "c": ">"},
-    "notice": None,
-}
+)
 
 
 class Failure(Exception):
     pass
 
 
-async def main(out: Path) -> int:
+async def main(out: Path, grid9: bool) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.bmp"):
         old.unlink()
+    name = "esp-panel-test-9" if grid9 else "esp-panel-test"
     env = {**os.environ, "ESPHOME_SNAPSHOT_DIR": str(out)}
+    log = (out / "device.log").open("w")
     proc = subprocess.Popen(
-        [str(PROGRAM)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        [str(BUILD).format(name)], env=env, stdout=log, stderr=subprocess.STDOUT
     )
     try:
-        return await run(out)
+        return await run(out, name, grid9)
     finally:
         proc.terminate()
         proc.wait(timeout=5)
 
 
-async def run(out: Path) -> int:
+async def run(out: Path, panel: str, grid9: bool) -> int:
     cli = APIClient("127.0.0.1", 6053, None)
     for _ in range(50):
         try:
@@ -127,6 +136,9 @@ async def run(out: Path) -> int:
     async def call(name: str, **data) -> None:
         await cli.execute_service(svc[name], data)
 
+    async def send(payload: dict, **extra) -> None:
+        await call("set_page", payload=json.dumps({**payload, **extra}))
+
     async def snap(name: str) -> None:
         await asyncio.sleep(0.3)
         await call("snapshot", filename=name)
@@ -139,43 +151,13 @@ async def run(out: Path) -> int:
         if not cond:
             failures.append(msg)
 
-    # ready ---------------------------------------------------------------
-    # ready comes 1 s after connect, then every 10 s until a page arrives.
-    for _ in range(120):
-        if any(e.get("type") == "ready" for e in events):
-            break
-        await asyncio.sleep(0.1)
-    check(
-        {"v": "1", "panel": PANEL, "type": "ready", "cache": "12", "index": ""} in events,
-        f"ready event after connect (got {events})",
-    )
-    await snap("01-waiting")
+    def ev(kind: str, **data) -> dict[str, str]:
+        return {"v": "2", "panel": panel, "type": kind, **data}
 
-    # set_page ------------------------------------------------------------
-    await call("set_page", payload=json.dumps(PAGE_FULL))
-    await snap("02-page-full")
-    await call("set_page", payload=json.dumps(PAGE_NOTICE))
-    await snap("03-page-notice-clipping")
-    await call("set_page", payload='{"v": 2, "title": "Rejected"}')
-    await snap("04-after-bad-version")  # must still show PAGE_NOTICE
-    await call("set_page", payload="not json")
-    events.clear()
-    await asyncio.sleep(11)  # past ep_ready_retry: a valid page was received
-    check(not any(e.get("type") == "ready" for e in events), "no ready retry once a page arrived")
+    def nav_events() -> list[dict[str, str]]:
+        return [e for e in events if "type" in e]
 
-    # show_message --------------------------------------------------------
-    await call(
-        "show_message",
-        title="Doorbell",
-        body="Someone is at the front door. This body is long enough to wrap onto several lines.",
-        seconds=2,
-    )
-    await snap("05-message")
-    await asyncio.sleep(2.5)
-    await snap("06-after-message")
-
-    # buttons -------------------------------------------------------------
-    async def press(btn: str, seconds: float) -> list[dict[str, str]]:
+    async def press(btn: str, seconds: float = 0.15) -> list[str]:
         events.clear()
         await call("sim_button", btn=btn, pressed=True)
         await asyncio.sleep(seconds)
@@ -183,113 +165,198 @@ async def run(out: Path) -> int:
         await asyncio.sleep(0.4)
         return [e.get("action") for e in events if e.get("button") == btn]
 
-    for btn in "ABC":
-        got = await press(btn, 0.15)
-        check(got == ["click"], f"{btn} short press -> click (got {got})")
-
-    got = await press("A", 0.45)
-    check(got == [], f"A 450 ms press -> nothing (got {got})")
-
-    got = await press("C", 1.25)
+    # ready ---------------------------------------------------------------
+    # ready comes 1 s after connect, then every 10 s until a screen arrives.
+    for _ in range(120):
+        if any(e.get("type") == "ready" for e in events):
+            break
+        await asyncio.sleep(0.1)
+    tiles = "9" if grid9 else "6"
     check(
-        got == ["hold", "repeat", "repeat", "release"],
-        f"C 1.25 s hold -> hold, repeat x2, release (got {got})",
+        ev("ready", cache="24", tiles=tiles, index="") in events,
+        f"ready event after connect (got {events})",
     )
-    sample = next(e for e in events if e.get("action") == "hold")
+    await snap("01-waiting")
+
+    if grid9:
+        nine = {
+            **ROOT,
+            "tiles": ROOT["tiles"][:6]
+            + [
+                {"label": "Kitchen", "icon": "kitchen", "go": 3},
+                {"label": "Bedroom", "value": "Off", "color": "ok", "icon": "bulb", "level": 0},
+                {"label": "Washer", "value": "Running", "icon": "power"},
+            ],
+        }
+        for s in (CLIMATE, GARAGE_1, GARAGE_2):
+            await send(s)
+        await send(nine, show=True, reset=False)
+        await snap("02-grid9-root")
+        await press("C")
+        await press("C")
+        await snap("03-grid9-focus")
+        await send(GARAGE_1, show=True)
+        await snap("04-grid9-garage")
+        return await finish(cli, out, failures)
+
+    # screens, focus, paging ---------------------------------------------
+    for s in (GARAGE_1, GARAGE_2, CLIMATE):
+        await send(s)
+    await snap("01b-still-waiting")  # screens without show are only cached
+    await send(ROOT, show=True)
+    await snap("02-root")
+
+    got = await press("C")
+    check(got == ["click"], f"raw C click event still sent (got {got})")
+    check(nav_events() == [], f"focus move inside a screen sends no page event (got {nav_events()})")
+    await press("C")
+    await snap("03-root-focus-2")
+    for _ in range(4):
+        await press("C")
+    check(nav_events() == [], "C wraps inside a single-page menu without events")
+    await press("A")  # focus 0 -> last (5)
+    await press("A")  # 4
+    await snap("04-root-focus-4")
+
+    await send(ROOT, show=True, focus=0)  # same screen: an update keeps the focus
+    await snap("05-root-update-keeps-focus")
+
+    await press("A")
+    await press("A")
+    await press("A")  # focus 1 (Climate)
+    await press("A")  # focus 0 (Garage)
+    await press("B")
+    check(nav_events() == [ev("page", index="1")], f"B on a menu tile opens it (got {nav_events()})")
+    await snap("06-garage-1-back-focused")
+
+    await press("C")  # Lights
+    await press("B")
     check(
-        sample == {"v": "1", "panel": PANEL, "button": "C", "action": "hold"},
-        f"event payload shape (got {sample})",
+        nav_events() == [ev("press", tile="light.garage", index="1")],
+        f"B on an entity tile -> press event (got {nav_events()})",
     )
+    await press("C")
+    await press("C")  # Freezer: no act
+    await press("B")
+    check(nav_events() == [], f"B on a display-only tile does nothing (got {nav_events()})")
+    await press("C")
+    await press("C")  # Power (last)
+    await press("C")
+    check(nav_events() == [ev("page", index="2")], f"C past the last tile pages on (got {nav_events()})")
+    await snap("07-garage-2")
+    await press("A")
+    check(nav_events() == [ev("page", index="1")], f"A before the first tile pages back (got {nav_events()})")
+    await snap("08-garage-1-last-focused")
 
-    # device-side paging ----------------------------------------------------
-    def page(i: int, show: bool) -> str:
-        return json.dumps({
-            "v": 1, "title": f"Cached {i}", "index": i, "count": 3, "cache": True, "show": show,
-            "rows": [{"label": "Page", "value": str(i + 1)}], "hints": {"a": "<", "c": ">"},
-        })
+    got = await press("B", 0.65)
+    check(got == ["hold", "release"], f"raw B hold/release events (got {got})")
+    check(nav_events() == [ev("page", index="0")], f"hold B goes back (got {nav_events()})")
+    await snap("09-root-after-back")
 
-    for i in (0, 1, 2):
-        await call("set_page", payload=page(i, i == 0))
-    await snap("07-cached-0")
+    await press("C")  # Climate
+    await press("B")
+    check(nav_events() == [ev("page", index="3")], f"open Climate (got {nav_events()})")
+    await press("B")  # Back tile (focused on arrival)
+    check(nav_events() == [ev("page", index="0")], f"Back tile returns to the parent (got {nav_events()})")
+    await snap("10-root-focus-restored")  # up_focus 1: Climate focused
+
+    # hold A/C: keep moving
+    got = await press("C", 1.15)
+    check(got == ["hold", "repeat", "repeat", "release"], f"C hold -> hold, repeat x2, release (got {got})")
+    await snap("11-after-hold-c")  # focus 1 + 3 = 4
+
+    # cache misses and reset -----------------------------------------------
     events.clear()
-    await call("sim_button", btn="C", pressed=True)
-    await asyncio.sleep(0.15)
-    await call("sim_button", btn="C", pressed=False)
-    await asyncio.sleep(0.4)
-    check(events == [{"v": "1", "panel": PANEL, "type": "page", "index": "1"}],
-          f"C click with full cache -> local page event (got {events})")
-    await snap("08-cached-1-local")
-    got = await press("A", 0.15)
-    got = [e for e in events if e.get("type") == "page"]
-    check(got == [{"v": "1", "panel": PANEL, "type": "page", "index": "0"}], f"A click -> page 0 (got {got})")
-    got = await press("A", 0.15)
-    got = [e for e in events if e.get("type") == "page"]
-    check(got == [{"v": "1", "panel": PANEL, "type": "page", "index": "2"}], f"A click wraps -> page 2 (got {got})")
+    await press("B")  # Office (go 4): never sent
+    check(nav_events() == [ev("page", index="4")], f"uncached menu -> page event (got {nav_events()})")
+    await snap("12-loading")
+    await press("C")
+    check(nav_events() == [], "buttons ignored while loading")
+    await send(screen(4, title="Office", up=0, up_focus=4, tiles=[{"back": True}, {"label": "Desk", "value": "On"}]))
+    await snap("13-office-arrived")
+    await press("B", 0.8)
+    check(nav_events() == [ev("page", index="0")], f"back from the late screen (got {nav_events()})")
 
-    # HA stops caching: clicks go back to HA
-    await call("set_page", payload=json.dumps({**PAGE_FULL, "future_field": None}))
-    got = await press("C", 0.15)
-    check(got == ["click"], f"no cache -> C click goes to HA (got {got})")
+    await send(ROOT, reset=True)  # cache now only has ROOT
+    await press("A")
+    await press("A")
+    await press("A")
+    await press("A")  # focus 0 (Garage)
+    await press("B")
+    await snap("14-after-reset-loading")
+    check(nav_events() == [ev("page", index="1")], "after reset Garage is requested again")
+    await press("B", 0.8)
+    check(nav_events() == [ev("page", index="0")], f"hold B while loading -> root (got {nav_events()})")
 
-    # touch ---------------------------------------------------------------
-    # Layout without a notice: title 0-35, row i centred at 56 + 28 i (band
-    # 42 + 28 i .. 70 + 28 i), footer strip from y 216, zones below y 240.
-    async def touch(x: int, y: int, seconds: float) -> list[dict[str, str]]:
+    # bad payloads
+    await call("set_page", payload='{"v": 1, "title": "Old protocol", "rows": []}')
+    await call("set_page", payload="not json")
+    await call("set_page", payload=json.dumps(screen(9, title="Out of range")))
+    await snap("15-after-bad-payloads")  # must still show the root
+
+    events.clear()
+    await asyncio.sleep(11)  # past ep_ready_retry: a valid screen was received
+    check(not any(e.get("type") == "ready" for e in events), "no ready retry once a screen arrived")
+
+    # show_message ----------------------------------------------------------
+    await call(
+        "show_message",
+        title="Doorbell",
+        body="Someone is at the front door. This body is long enough to wrap onto several lines.",
+        seconds=2,
+    )
+    await snap("16-message")
+    await asyncio.sleep(2.5)
+    await snap("17-after-message")
+    await call("show_message", title="Hi", body="Dismiss me", seconds=30)
+    await press("C")
+    await snap("18-message-dismissed")
+    check(nav_events() == [], "a click on a message only dismisses it")
+
+    # title bar climate (addons/m5stack-btc-base.yaml feeds these) ----------
+    await send(GARAGE_1, show=True)
+    await call("sim_header", temp=21.94, hum=48.4, show=True)
+    await snap("18b-header-climate")
+    await call("sim_header", temp=21.94, hum=48.4, show=False)
+    await snap("18c-header-climate-off")
+    await send(ROOT, show=True)
+
+    # touch -----------------------------------------------------------------
+    # Grid: title 0-29, tiles from y 34, 101x88, gap 4; footer from y 218.
+    async def touch(x: int, y: int, seconds: float = 0.15) -> list[dict[str, str]]:
         events.clear()
         await call("sim_touch", x=x, y=y, pressed=True)
         await asyncio.sleep(seconds)
         await call("sim_touch", x=x, y=y, pressed=False)
         await asyncio.sleep(0.4)
-        return [e for e in events if e.get("button")]
+        return list(events)
 
-    def short(evs: list[dict[str, str]]) -> list[tuple[str, str, str | None]]:
-        return [(e["button"], e["action"], e.get("row")) for e in evs]
-
-    await call("set_page", payload=json.dumps(PAGE_TOUCH))
-    await snap("07-page-touch")
-
-    got = await touch(160, 56, 0.15)
+    for s in (GARAGE_1, GARAGE_2, CLIMATE):  # cleared by the reset above
+        await send(s)
+    got = await touch(160, 80)  # tile 1: Climate
+    check([e for e in got if "type" in e] == [ev("page", index="3")], f"tap a menu tile opens it (got {got})")
+    got = await touch(50, 80)  # Back
+    check([e for e in got if "type" in e] == [ev("page", index="0")], f"tap Back (got {got})")
+    got = await touch(50, 170)  # tile 3: lock
     check(
-        got == [{"v": "1", "panel": PANEL, "button": "TOUCH", "action": "click",
-                 "row": "light.garage", "x": "160", "y": "56"}],
-        f"tap row 0 -> TOUCH click with row id and x/y (got {got})",
+        [e for e in got if "type" in e] == [ev("press", tile="lock.front", index="0")],
+        f"tap an entity tile -> press (got {got})",
     )
-    got = short(await touch(20, 95, 0.15))
-    check(got == [("TOUCH", "click", "switch.fan")], f"tap row 1 near its lower edge (got {got})")
-    got = short(await touch(300, 112, 0.15))
-    check(got == [("TOUCH", "click", "2")], f"row without id -> row index (got {got})")
-    got = short(await touch(160, 56, 0.9))
-    check(got == [("TOUCH", "hold", "light.garage")], f"hold row 0 -> one TOUCH hold (got {got})")
-    got = short(await touch(160, 56, 0.45))
-    check(got == [], f"row 450 ms press -> nothing (got {got})")
-    got = short(await touch(160, 10, 0.15))
-    check(got == [], f"tap title bar -> nothing (got {got})")
-    got = short(await touch(160, 180, 0.15))
-    check(got == [], f"tap below the last row -> nothing (got {got})")
+    await snap("19-touch-focus")
+    got = await touch(50, 170, 0.8)
+    check(got == [], f"long touch on a tile does nothing (got {got})")
+    got = await touch(160, 10)
+    check(got == [], f"tap the title bar -> nothing (got {got})")
+    got = await touch(106, 80)  # gap between tiles
+    check(got == [], f"tap a gap -> nothing (got {got})")
+    for x, y, btn in ((40, 260, "A"), (160, 225, "B"), (300, 279, "C")):
+        got = [(e["button"], e["action"]) for e in await touch(x, y) if "button" in e]
+        check(got == [(btn, "click")], f"tap zone ({x},{y}) -> {btn} click (got {got})")
 
-    for x, y, btn in ((40, 260, "A"), (160, 250, "B"), (300, 279, "C"), (20, 225, "A"), (310, 230, "C")):
-        got = short(await touch(x, y, 0.15))
-        check(got == [(btn, "click", None)], f"tap zone ({x},{y}) -> {btn} click (got {got})")
-    got = short(await touch(300, 260, 1.25))
-    check(
-        got == [("C", "hold", None), ("C", "repeat", None), ("C", "repeat", None), ("C", "release", None)],
-        f"hold zone C 1.25 s -> hold, repeat x2, release (got {got})",
-    )
+    return await finish(cli, out, failures)
 
-    # With a notice, rows move down: row 0 centred at 70 (band 57..83), banner 36..55.
-    await call("set_page", payload=json.dumps({**PAGE_TOUCH, "notice": "Unavailable"}))
-    got = short(await touch(160, 60, 0.15))
-    check(got == [("TOUCH", "click", "light.garage")], f"notice page: row 0 moved down (got {got})")
-    got = short(await touch(160, 45, 0.15))
-    check(got == [], f"notice page: tap banner -> nothing (got {got})")
 
-    # Message overlay: rows ignored, zones still work.
-    await call("show_message", title="Hi", body="Overlay", seconds=3)
-    got = short(await touch(160, 60, 0.15))
-    check(got == [], f"overlay: row tap ignored (got {got})")
-    got = short(await touch(160, 260, 0.15))
-    check(got == [("B", "click", None)], f"overlay: zone B still clicks (got {got})")
-
+async def finish(cli: APIClient, out: Path, failures: list[str]) -> int:
     await cli.disconnect()
     print(f"\nSnapshots in {out}")
     print("FAILED" if failures else "ALL PASSED")
@@ -298,6 +365,8 @@ async def run(out: Path) -> int:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", type=Path, default=HERE / "snapshots")
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--grid9", action="store_true", help="3x3 build: snapshots only")
     args = ap.parse_args()
-    sys.exit(asyncio.run(main(args.out.resolve())))
+    out = args.out or HERE / ("snapshots-9" if args.grid9 else "snapshots")
+    sys.exit(asyncio.run(main(out.resolve(), args.grid9)))

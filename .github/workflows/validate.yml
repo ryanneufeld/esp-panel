@@ -43,6 +43,8 @@ jobs:
       - run: .venv/bin/esphome config esphome/dev-device-core2.yaml
       - run: .venv/bin/esphome compile tests/firmware/host-test.yaml
       - run: .venv/bin/python tests/firmware/run_host_test.py
+      - run: .venv/bin/esphome compile tests/firmware/host-test-9.yaml
+      - run: .venv/bin/python tests/firmware/run_host_test.py --grid9
       - uses: actions/upload-artifact@v4
         if: always()
         with:

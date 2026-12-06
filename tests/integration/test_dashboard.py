@@ -18,7 +18,7 @@ from custom_components.esp_panel.sources.dashboard import (
     DashboardError,
     async_list_dashboards,
     async_load_dashboard,
-    pages_from_dashboard,
+    menu_from_dashboard,
 )
 
 from .conftest import NODE, FakePanel, setup_panel
@@ -29,63 +29,65 @@ FIXTURE = json.loads((Path(__file__).parent.parent / "fixtures/dashboard.json").
 # ---------------------------------------------------------------- mapping
 
 
-def test_views_become_pages_skipping_hidden() -> None:
-    pages = pages_from_dashboard(FIXTURE)
-    assert [p.title for p in pages] == ["Garage", "Living room", "Living room 2", "empty"]
+def test_views_become_menus_skipping_hidden() -> None:
+    root = menu_from_dashboard(FIXTURE)
+    assert root.title == "Panels"  # dashboard title
+    assert root.tiles == ()
+    assert [m.title for m in root.menus] == ["Garage", "Living room", "empty"]
 
 
-def test_masonry_view_rows_and_targets() -> None:
-    garage = pages_from_dashboard(FIXTURE)[0]
-    assert [(r.entity_id, r.label, r.icon) for r in garage.rows] == [
+def test_masonry_view_tiles() -> None:
+    garage = menu_from_dashboard(FIXTURE).menus[0]
+    assert [(t.entity_id, t.label, t.icon) for t in garage.tiles] == [
         ("light.garage", None, None),
-        ("cover.garage_door", "Door", "door"),
+        ("cover.garage_door", "Door", "garage"),
         ("switch.heater", None, None),
         ("sensor.not_toggleable", None, None),
     ]
-    assert garage.ok_target == "switch.heater"  # first tile/button
-    assert garage.hold_target == "light.garage"  # first light
     assert garage.notice is None
 
 
-def test_sections_view_stacks_tap_action_and_overflow() -> None:
-    living, living2 = pages_from_dashboard(FIXTURE, name="test")[1:3]
-    assert [r.entity_id for r in living.rows] == [
+def test_sections_view_and_stacks() -> None:
+    living = menu_from_dashboard(FIXTURE, name="test").menus[1]
+    assert [t.entity_id for t in living.tiles] == [
         "sensor.temp",
         "light.lamp",
         "fan.ceiling",
         "lock.front",
         "binary_sensor.window",
         "light.ceiling",
+        "sensor.hum",
+        "sensor.extra",
     ]
-    assert living.rows[0].label == "Temp"
-    # sensor.temp tile is not toggleable; the lamp tile's tap_action entity is.
-    assert living.ok_target == "switch.lamp_plug"
-    assert living.hold_target == "light.lamp"
-    # Overflow continues on a second page with its own targets.
-    assert [r.entity_id for r in living2.rows] == ["sensor.hum", "sensor.extra"]
-    assert (living2.ok_target, living2.hold_target) == (None, None)
+    assert living.tiles[0].label == "Temp"
+
+
+def test_single_view_is_the_root_and_view_icons() -> None:
+    view = {"title": "Only", "icon": "mdi:sofa-outline", "cards": [{"type": "tile", "entity": "light.x"}]}
+    root = menu_from_dashboard({"views": [view]})
+    assert (root.title, root.icon, len(root.tiles)) == ("Only", "sofa", 1)
 
 
 def test_overflow_is_capped(caplog: pytest.LogCaptureFixture) -> None:
-    view = {"title": "Big", "cards": [{"type": "entities", "entities": [f"light.l{i}" for i in range(40)]}]}
+    view = {"title": "Big", "cards": [{"type": "entities", "entities": [f"light.l{i}" for i in range(60)]}]}
     with caplog.at_level(logging.WARNING):
-        pages = pages_from_dashboard({"views": [view]}, name="test")
-    assert [p.title for p in pages] == ["Big", "Big 2", "Big 3", "Big 4", "Big 5"]
-    assert pages[4].hold_target == "light.l24"
-    assert "has 40 rows" in caplog.text
+        root = menu_from_dashboard({"views": [view]}, name="test")
+    assert len(root.tiles) == 48
+    assert "has 60 tiles" in caplog.text
 
 
 def test_debug_notice_counts_ignored_cards() -> None:
-    pages = pages_from_dashboard(FIXTURE, debug=True)
-    assert pages[0].notice == "1 cards ignored"  # markdown
-    assert pages[1].notice == "1 cards ignored"  # map; heading not counted
-    assert pages[3].notice == "1 cards ignored"
-    assert pages[3].rows == ()
+    menus = menu_from_dashboard(FIXTURE, debug=True).menus
+    assert menus[0].notice == "1 cards ignored"  # markdown
+    assert menus[1].notice == "1 cards ignored"  # map; heading not counted
+    assert menus[2].notice == "1 cards ignored"
+    assert menus[2].tiles == ()
 
 
 def test_garbage_is_tolerated() -> None:
-    assert pages_from_dashboard({}) == []
-    assert pages_from_dashboard({"views": [None, "x", {"cards": [None, {"type": "entities", "entities": [3, {"entity": 5}]}]}]})[0].rows == ()
+    assert menu_from_dashboard({}) is None
+    root = menu_from_dashboard({"views": [None, "x", {"cards": [None, {"type": "entities", "entities": [3, {"entity": 5}]}]}]})
+    assert root.tiles == ()
 
 
 # ---------------------------------------------------------------- live Lovelace
@@ -121,18 +123,17 @@ async def test_panel_follows_dashboard_edits(
     await lovelace.async_save(FIXTURE)
     await setup_panel(hass, fake_panel, {"source": "dashboard", "dashboard": "lovelace"})
     last = json.loads(fake_panel.set_page_calls[-1].data["payload"])
-    assert (last["title"], last["count"]) == ("Garage", 4)
+    assert (last["title"], last["count"]) == ("Panels", 5)  # root, Garage, Living room x2, empty
+    assert [t["label"] for t in last["tiles"]] == ["Garage", "Living room", "empty"]
 
+    # The device opens Garage, then the dashboard is edited: the panel stays there.
+    hass.bus.async_fire("esphome.esp_panel", {"v": "2", "panel": NODE, "type": "page", "index": "1"})
+    await hass.async_block_till_done()
     edited = json.loads(json.dumps(FIXTURE))
     edited["views"][0]["title"] = "Workshop"
     await lovelace.async_save(edited)
     await hass.async_block_till_done()
     assert _titles(fake_panel)[-1] == "Workshop"
-
-    # Buttons work on dashboard pages.
-    hass.bus.async_fire("esphome.esp_panel", {"v": "1", "panel": NODE, "button": "C", "action": "click"})
-    await hass.async_block_till_done()
-    assert _titles(fake_panel)[-1] == "Living room"
 
 
 async def test_broken_dashboard_raises_repair_issue(
@@ -140,7 +141,7 @@ async def test_broken_dashboard_raises_repair_issue(
 ) -> None:
     entry = await setup_panel(hass, fake_panel, {"source": "dashboard", "dashboard": "gone"})
     last = json.loads(fake_panel.set_page_calls[-1].data["payload"])
-    assert last["notice"] == "Dashboard unavailable"
+    assert last["tiles"][0]["label"] == "Dashboard unavailable"
     issue = ir.async_get(hass).async_get_issue(DOMAIN, f"dashboard_{entry.entry_id}")
     assert issue is not None and issue.translation_key == "dashboard_failed"
 
@@ -148,7 +149,7 @@ async def test_broken_dashboard_raises_repair_issue(
     hass.config_entries.async_update_entry(entry, options={"source": "dashboard", "dashboard": "lovelace"})
     await hass.async_block_till_done()
     assert ir.async_get(hass).async_get_issue(DOMAIN, f"dashboard_{entry.entry_id}") is None
-    assert _titles(fake_panel)[-1] == "Garage"
+    assert _titles(fake_panel)[-1] == "Panels"
 
 
 async def test_config_flow_dashboard_source(
@@ -177,8 +178,8 @@ async def test_options_switch_to_dashboard(
         flow["flow_id"], {"source": "dashboard", "dashboard": "lovelace"}
     )
     assert flow["step_id"] == "init_dashboard"
-    assert "1. Garage (4 rows)" in flow["description_placeholders"]["pages"]
+    assert "- Garage (4 tiles)" in flow["description_placeholders"]["pages"]
     flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "save"})
     await hass.async_block_till_done()
-    assert entry.options["pages"] == [{"title": "Mine", "rows": []}]  # manual pages kept
-    assert _titles(fake_panel)[-1] == "Garage"
+    assert [p["title"] for p in entry.options["pages"]] == ["Mine"]  # manual menus kept
+    assert _titles(fake_panel)[-1] == "Panels"

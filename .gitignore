@@ -10,7 +10,7 @@ __pycache__/
 # Spec bundle
 esp-panel-spec.zip
 tests/firmware/.esphome/
-tests/firmware/snapshots/
+tests/firmware/snapshots*/
 .ha.env
 dist/
 .venv-ha/

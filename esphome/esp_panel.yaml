@@ -1,51 +1,61 @@
-# ESP Panel — core package (board-agnostic). Protocol v1, see docs/protocol.md.
+# ESP Panel — core package (board-agnostic). Protocol v2, see docs/protocol.md.
+#
+# A tile menu: HA sends "screens" (one page of tiles of one menu). The device
+# moves the focus, pages and opens submenus itself, from its screen cache.
 #
 # HA -> device:  api action  set_page(payload)            (esphome.<node>_set_page)
 #                api action  show_message(title, body, seconds)
 #                api action  set_backlight(level)          (0-100)
 # Device -> HA:  event esphome.esp_panel
-#                  {v: "1", panel: <name>, type: "ready"}
-#                  {v: "1", panel: <name>, button: A|B|C, action: click|hold|repeat|release}
-#                  {v: "1", panel: <name>, button: TOUCH, action: click|hold, row, x, y}
-#                    (touch boards only, see addons/touch.yaml)
+#                  {v: "2", panel, type: ready, cache, tiles, index}
+#                  {v: "2", panel, type: page, index}            screen changed
+#                  {v: "2", panel, type: press, tile, index}     tile activated
+#                  {v: "2", panel, button: A|B|C, action: click|hold|repeat|release}
+#
+# Buttons: A / C click = focus previous / next tile (pages automatically),
+# hold = keep moving. B click = activate the focused tile, B hold = back.
 #
 # The board package must provide: display `disp`, binary sensors `btn_a`, `btn_b`,
 # `btn_c` and light `backlight`. This file never references pins.
 #
 # List this package BEFORE the board package so board substitutions override
-# the layout defaults below.
+# the layout defaults below. Set ep_tile_rows: "3" in your device file for a
+# 3x3 grid.
 
 substitutions:
   # Layout (320x240 defaults; boards may override)
   ep_width: "320"
-  ep_title_h: "36"
-  ep_row_y0: "56"
-  ep_row_h: "28"
-  ep_max_rows: "6"
-  ep_footer_y: "230"
+  ep_title_h: "30"
+  ep_footer_h: "22"
+  ep_tile_cols: "3"
+  ep_tile_rows: "2"
+  ep_tile_gap: "4"
   ep_hint_a_x: "68"
   ep_hint_b_x: "160"
   ep_hint_c_x: "252"
-  ep_bar_x: "182"
-  ep_bar_w: "70"
-  ep_notice_h: "20"
+  ep_icon_size: "28"
   # Palette, as "r, g, b"
   ep_color_ok: "80, 220, 120"
   ep_color_warn: "255, 200, 0"
   ep_color_alert: "255, 80, 80"
   ep_color_muted: "128, 128, 128"
   ep_color_text: "255, 255, 255"
-  ep_color_label: "170, 170, 170"
-  ep_color_hint: "110, 110, 110"
+  ep_color_label: "190, 190, 190"
+  ep_color_hint: "130, 130, 130"
   ep_color_title_bg: "30, 60, 120"
-  ep_color_notice_bg: "120, 70, 0"
+  ep_color_focus: "255, 255, 255"
+  ep_color_tile: "38, 38, 46"
+  ep_color_tile_warn: "78, 60, 8"
+  ep_color_tile_alert: "90, 24, 24"
+  ep_color_tile_menu: "28, 48, 88"
   # Button timing
   ep_click_max: "400ms"
   ep_hold_delay: "500ms"
-  ep_repeat_interval: "300ms"
-  # Pages kept on the device for instant A/C paging (each up to 2 KB of RAM)
-  ep_cache_pages: "12"
-  # How often to resend "ready" while connected but no page has arrived yet
+  ep_repeat_interval: "250ms"
+  # Screens kept on the device (each up to 2 KB of RAM). With at least as many
+  # as the panel has screens, every page change is instant.
+  ep_cache_pages: "24"
+  # How often to resend "ready" while connected but no screen has arrived yet
   ep_ready_retry: "10s"
 
 esphome:
@@ -53,7 +63,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: esp_panel.esp_panel
-    version: "1.1.0"
+    version: "2.0.0"
 
 logger:
 
@@ -69,24 +79,44 @@ api:
             if (payload.size() > 2048)
               ESP_LOGW("esp_panel", "set_page payload is %u bytes (limit 2048)", (unsigned) payload.size());
             JsonDocument doc = json::parse_json(payload);
-            if (doc.isNull() || doc["v"].as<int>() != 1) {
+            if (doc.isNull() || doc["v"].as<int>() != 2) {
               ESP_LOGW("esp_panel", "set_page: invalid payload or unsupported protocol version");
               return;
             }
             id(ready_acked) = true;
-            const int index = doc["index"] | 0;
+            const int sid = doc["id"] | -1;
             const int count = doc["count"] | 0;
-            const bool show = doc["show"] | true;
-            // HA opts in to device-side paging by sending "cache": true.
-            id(ha_caches) = doc["cache"] | false;
-            auto &cache = id(page_cache);
-            if (id(ha_caches) && count > 0 && count <= ${ep_cache_pages} && index >= 0 && index < count) {
-              cache.resize(count);
-              cache[index] = payload;
-            } else {
-              cache.clear();
+            const bool show = doc["show"] | false;
+            const int new_focus = doc["focus"] | 0;
+            if (sid < 0 || sid >= count) {
+              ESP_LOGW("esp_panel", "set_page: screen id %d out of range (count %d)", sid, count);
+              return;
             }
-            if (show) id(apply_page).execute(payload);
+            auto &cache = id(screen_cache);
+            if (doc["reset"] | false) cache.clear();
+            id(scr_count) = count;
+            // Store as most recently used; drop screens that no longer exist.
+            cache.erase(std::remove_if(cache.begin(), cache.end(), [&](const std::pair<int, std::string> &e) {
+              return e.first == sid || e.first >= count;
+            }), cache.end());
+            cache.emplace_back(sid, payload);
+            while (cache.size() > ${ep_cache_pages}) {
+              auto victim = std::find_if(cache.begin(), cache.end(), [](const std::pair<int, std::string> &e) {
+                return e.first != id(cur_screen);
+              });
+              if (victim == cache.end()) break;
+              cache.erase(victim);
+            }
+            if (id(cur_screen) >= count) {
+              id(cur_screen) = -1;
+              id(has_screen) = false;
+            }
+            if (show && sid != id(cur_screen)) {
+              id(goto_screen).execute(sid, new_focus, false);
+            } else if (sid == id(cur_screen)) {
+              id(want_focus) = id(focus);  // an update keeps the focus
+              id(apply_screen).execute(payload);
+            }
 
     - action: show_message
       variables:
@@ -124,33 +154,56 @@ api:
     - component.update: disp
 
 globals:
-  - id: has_page
-    type: bool
-    initial_value: "false"
   - id: ready_acked
     type: bool
     initial_value: "false"
-  - id: pg_title
-    type: std::string
-  - id: pg_index
+  # Screen shown (or loading), -1 = none yet
+  - id: cur_screen
+    type: int
+    initial_value: "-1"
+  # cur_screen's content is parsed into the scr_* globals
+  - id: has_screen
+    type: bool
+    initial_value: "false"
+  - id: focus
     type: int
     initial_value: "0"
-  - id: pg_count
+  # Focus to use when the next screen is applied; -1 = last tile
+  - id: want_focus
     type: int
     initial_value: "0"
-  - id: pg_notice
+  - id: scr_count
+    type: int
+    initial_value: "0"
+  - id: scr_title
     type: std::string
-  - id: pg_hints
-    type: std::array<std::string, 3>
-  # Each row: label, value, unit, color, icon
-  - id: pg_rows
-    type: std::vector<std::array<std::string, 5>>
-  # Level per row, -1 = none
-  - id: pg_levels
-    type: std::vector<int>
-  # rows[].id per row ("" = none). Sent back in TOUCH events (addons/touch.yaml).
-  - id: pg_row_ids
-    type: std::vector<std::string>
+  - id: scr_page
+    type: int
+    initial_value: "0"
+  - id: scr_pages
+    type: int
+    initial_value: "1"
+  - id: scr_prev
+    type: int
+    initial_value: "-1"
+  - id: scr_next
+    type: int
+    initial_value: "-1"
+  - id: scr_up
+    type: int
+    initial_value: "-1"
+  - id: scr_up_focus
+    type: int
+    initial_value: "0"
+  # Per tile: label, value, unit, color, icon, id, act
+  - id: tiles_s
+    type: std::vector<std::array<std::string, 7>>
+  # Per tile: level (-1 = none), go (-1 = none), back (0/1)
+  - id: tiles_i
+    type: std::vector<std::array<int, 3>>
+  # Raw set_page payloads by screen id, least recently used first
+  - id: screen_cache
+    type: std::vector<std::pair<int, std::string>>
   - id: msg_active
     type: bool
     initial_value: "false"
@@ -161,12 +214,17 @@ globals:
   - id: msg_seconds
     type: int
     initial_value: "5"
-  # Device-side paging: raw set_page payloads by page index, valid while HA sends "cache": true
-  - id: page_cache
-    type: std::vector<std::string>
-  - id: ha_caches
+  # Climate readout in the title bar, fed by an add-on (addons/m5stack-btc-base.yaml).
+  # NAN = no reading; hidden while hdr_show is false.
+  - id: hdr_show
     type: bool
     initial_value: "false"
+  - id: hdr_temp
+    type: float
+    initial_value: "NAN"
+  - id: hdr_hum
+    type: float
+    initial_value: "NAN"
   # Bit 0 = A, 1 = B, 2 = C: set once a hold has fired, so release follows
   - id: held_mask
     type: int
@@ -174,7 +232,7 @@ globals:
 
 script:
   # HA subscribes to device events shortly after the API connects, so wait a
-  # moment before announcing ourselves. `interval` below retries until a page arrives.
+  # moment before announcing ourselves. `interval` below retries until a screen arrives.
   - id: send_ready
     mode: restart
     then:
@@ -182,12 +240,13 @@ script:
       - homeassistant.event:
           event: esphome.esp_panel
           data:
-            v: "1"
+            v: "2"
             panel: ${name}
             type: ready
             cache: "${ep_cache_pages}"
-            # Page shown before a reconnect, so HA can follow local paging
-            index: !lambda 'return id(has_page) ? to_string(id(pg_index)) : std::string("");'
+            tiles: !lambda return to_string(${ep_tile_cols} * ${ep_tile_rows});
+            # Screen shown before a reconnect, so HA can follow local navigation
+            index: !lambda 'return id(cur_screen) >= 0 ? to_string(id(cur_screen)) : std::string("");'
 
   - id: message_timeout
     mode: restart
@@ -195,6 +254,165 @@ script:
       - delay: !lambda return id(msg_seconds) * 1000;
       - lambda: id(msg_active) = false;
       - component.update: disp
+
+  # Parse a screen payload into the scr_* globals and redraw. Focus comes from want_focus.
+  - id: apply_screen
+    mode: queued
+    max_runs: 4
+    parameters:
+      payload: string
+    then:
+      - lambda: |-
+          bool ok = json::parse_json(payload, [](JsonObject root) -> bool {
+            id(scr_title) = root["title"] | "";
+            id(scr_page) = root["page"] | 0;
+            id(scr_pages) = root["pages"] | 1;
+            id(scr_prev) = root["prev"] | -1;
+            id(scr_next) = root["next"] | -1;
+            id(scr_up) = root["up"] | -1;
+            id(scr_up_focus) = root["up_focus"] | 0;
+            auto &ts = id(tiles_s);
+            auto &ti = id(tiles_i);
+            ts.clear();
+            ti.clear();
+            JsonArray tiles_in = root["tiles"];
+            for (JsonObject t : tiles_in) {
+              if (ts.size() >= ${ep_tile_cols} * ${ep_tile_rows}) break;
+              ts.push_back({
+                std::string(t["label"] | ""),
+                std::string(t["value"] | ""),
+                std::string(t["unit"] | ""),
+                std::string(t["color"] | ""),
+                std::string(t["icon"] | ""),
+                std::string(t["id"] | ""),
+                std::string(t["act"] | ""),
+              });
+              ti.push_back({
+                t["level"].is<int>() ? std::clamp<int>(t["level"].as<int>(), 0, 100) : -1,
+                t["go"] | -1,
+                (t["back"] | false) ? 1 : 0,
+              });
+            }
+            return true;
+          });
+          if (!ok) {
+            ESP_LOGW("esp_panel", "set_page: could not parse payload");
+            return;
+          }
+          id(has_screen) = true;
+          const int n = id(tiles_s).size();
+          const int f = id(want_focus);
+          id(focus) = n == 0 ? 0 : f < 0 ? n - 1 : std::min(f, n - 1);
+          ESP_LOGD("esp_panel", "screen %d '%s' %d/%d (%d tiles)", id(cur_screen), id(scr_title).c_str(),
+                   id(scr_page) + 1, id(scr_pages), n);
+      - component.update: disp
+
+  # Show a screen: from the cache if possible, else "Loading…" until HA sends it.
+  - id: goto_screen
+    mode: queued
+    max_runs: 10
+    parameters:
+      index: int
+      focus_to: int
+      notify: bool
+    then:
+      - lambda: |-
+          id(cur_screen) = index;
+          id(want_focus) = focus_to;
+          auto &cache = id(screen_cache);
+          auto hit = std::find_if(cache.begin(), cache.end(), [&](const std::pair<int, std::string> &e) {
+            return e.first == index;
+          });
+          if (hit != cache.end()) {
+            auto entry = *hit;  // move to the most-recently-used end
+            cache.erase(hit);
+            cache.push_back(entry);
+            id(apply_screen).execute(entry.second);
+          } else {
+            id(has_screen) = false;
+            id(disp).update();
+          }
+          if (notify) id(fire_page).execute(index);
+
+  # A/C: move the focus by delta, paging to the previous/next screen at the edges.
+  - id: move_focus
+    mode: queued
+    max_runs: 10
+    parameters: { delta: int }
+    then:
+      - lambda: |-
+          if (id(msg_active) || !id(has_screen)) return;
+          const int n = id(tiles_s).size();
+          const int f = id(focus) + delta;
+          const bool paged = id(scr_pages) > 1;
+          if (f < 0 && paged && id(scr_prev) >= 0) {
+            id(goto_screen).execute(id(scr_prev), -1, true);
+          } else if (f >= n && paged && id(scr_next) >= 0) {
+            id(goto_screen).execute(id(scr_next), 0, true);
+          } else if (n > 0) {
+            id(focus) = (f + n) % n;
+            id(disp).update();
+          }
+
+  # B click (or a touch on a tile): open, go back or act on the focused tile.
+  - id: activate
+    mode: queued
+    max_runs: 10
+    then:
+      - lambda: |-
+          if (!id(has_screen) || id(tiles_s).empty()) return;
+          const int f = id(focus);
+          const auto &ti = id(tiles_i)[f];
+          const auto &ts = id(tiles_s)[f];
+          if (ti[2]) {
+            id(go_back).execute();
+          } else if (ti[1] >= 0) {
+            id(goto_screen).execute(ti[1], 0, true);
+          } else if (!ts[6].empty()) {
+            id(fire_press).execute(ts[5], id(cur_screen));
+          }
+
+  # B hold or a Back tile. Stuck on a screen HA never sent: return to the root.
+  - id: go_back
+    mode: queued
+    max_runs: 10
+    then:
+      - lambda: |-
+          if (id(msg_active)) return;
+          if (id(has_screen) && id(scr_up) >= 0)
+            id(goto_screen).execute(id(scr_up), id(scr_up_focus), true);
+          else if (!id(has_screen) && id(cur_screen) > 0)
+            id(goto_screen).execute(0, 0, true);
+
+  # What a click does locally. A click also dismisses a message.
+  - id: nav_click
+    mode: queued
+    max_runs: 10
+    parameters: { btn: string }
+    then:
+      - lambda: |-
+          if (id(msg_active)) {
+            id(message_timeout).stop();
+            id(msg_active) = false;
+            id(disp).update();
+            return;
+          }
+          if (btn == "A") id(move_focus).execute(-1);
+          else if (btn == "C") id(move_focus).execute(1);
+          else id(activate).execute();
+
+  # What a hold (and its repeats) does locally.
+  - id: nav_hold
+    mode: queued
+    max_runs: 10
+    parameters:
+      btn: string
+      first: bool
+    then:
+      - lambda: |-
+          if (btn == "A") id(move_focus).execute(-1);
+          else if (btn == "C") id(move_focus).execute(1);
+          else if (first) id(go_back).execute();
 
   - id: hold_a
     mode: restart
@@ -209,6 +427,7 @@ script:
             - lambda: |-
                 id(held_mask) |= btn == "A" ? 1 : btn == "B" ? 2 : 4;
             - script.execute: { id: fire_button, button: !lambda return btn;, action: hold }
+            - script.execute: { id: nav_hold, btn: !lambda return btn;, first: true }
             - while:
                 condition:
                   lambda: *is_pressed
@@ -219,6 +438,7 @@ script:
                         lambda: *is_pressed
                       then:
                         - script.execute: { id: fire_button, button: !lambda return btn;, action: repeat }
+                        - script.execute: { id: nav_hold, btn: !lambda return btn;, first: false }
   - id: hold_b
     mode: restart
     parameters: { btn: string }
@@ -228,71 +448,13 @@ script:
     parameters: { btn: string }
     then: *hold_body
 
-  # Parse a set_page payload into the display globals and redraw.
-  - id: apply_page
-    mode: queued
-    max_runs: 4
-    parameters:
-      payload: string
-    then:
-      - lambda: |-
-          bool ok = json::parse_json(payload, [](JsonObject root) -> bool {
-            id(pg_title) = root["title"] | "";
-            id(pg_index) = root["index"] | 0;
-            id(pg_count) = root["count"] | 0;
-            id(pg_notice) = root["notice"] | "";
-            JsonObject hints = root["hints"];
-            id(pg_hints)[0] = hints["a"] | "";
-            id(pg_hints)[1] = hints["b"] | "";
-            id(pg_hints)[2] = hints["c"] | "";
-            auto &rows = id(pg_rows);
-            auto &levels = id(pg_levels);
-            auto &row_ids = id(pg_row_ids);  // optional rows[].id, used by addons/touch.yaml
-            rows.clear();
-            levels.clear();
-            row_ids.clear();
-            JsonArray rows_in = root["rows"];
-            for (JsonObject r : rows_in) {
-              if (rows.size() >= ${ep_max_rows}) break;
-              rows.push_back({
-                std::string(r["label"] | ""),
-                std::string(r["value"] | ""),
-                std::string(r["unit"] | ""),
-                std::string(r["color"] | ""),
-                std::string(r["icon"] | ""),
-              });
-              levels.push_back(r["level"].is<int>() ? std::clamp<int>(r["level"].as<int>(), 0, 100) : -1);
-              row_ids.push_back(std::string(r["id"] | ""));
-            }
-            return true;
-          });
-          if (ok) {
-            id(has_page) = true;
-            ESP_LOGD("esp_panel", "page %d/%d '%s' (%u rows)", id(pg_index) + 1, id(pg_count),
-                     id(pg_title).c_str(), (unsigned) id(pg_rows).size());
-          } else {
-            ESP_LOGW("esp_panel", "set_page: could not parse payload");
-          }
-      - component.update: disp
-
-  # A/C click: switch page locally when every page is cached, else let HA do it.
-  - id: page_click
+  - id: on_click
     mode: queued
     max_runs: 10
     parameters: { btn: string }
     then:
-      - lambda: |-
-          const int count = id(pg_count);
-          const auto &cache = id(page_cache);
-          if (id(ha_caches) && id(has_page) && count > 1 && cache.size() == (size_t) count) {
-            const int target = (id(pg_index) + (btn == "A" ? count - 1 : 1)) % count;
-            if (!cache[target].empty()) {
-              id(apply_page).execute(cache[target]);
-              id(fire_page).execute(target);
-              return;
-            }
-          }
-          id(fire_button).execute(btn, std::string("click"));
+      - script.execute: { id: fire_button, button: !lambda return btn;, action: click }
+      - script.execute: { id: nav_click, btn: !lambda return btn; }
 
   - id: fire_page
     mode: queued
@@ -302,11 +464,28 @@ script:
       - homeassistant.event:
           event: esphome.esp_panel
           data:
-            v: "1"
+            v: "2"
             panel: ${name}
             type: page
             index: !lambda return to_string(index);
 
+  - id: fire_press
+    mode: queued
+    max_runs: 10
+    parameters:
+      tile: string
+      index: int
+    then:
+      - homeassistant.event:
+          event: esphome.esp_panel
+          data:
+            v: "2"
+            panel: ${name}
+            type: press
+            tile: !lambda return tile;
+            index: !lambda return to_string(index);
+
+  # Raw button events, for automations. The integration does not need them.
   - id: fire_button
     mode: queued
     max_runs: 10
@@ -317,7 +496,7 @@ script:
       - homeassistant.event:
           event: esphome.esp_panel
           data:
-            v: "1"
+            v: "2"
             panel: ${name}
             button: !lambda return button;
             action: !lambda return action;
@@ -342,7 +521,7 @@ binary_sensor:
     on_click:
       max_length: ${ep_click_max}
       then:
-        - script.execute: { id: page_click, btn: "A" }
+        - script.execute: { id: on_click, btn: "A" }
     on_press:
       - script.execute: { id: hold_a, btn: "A" }
     on_release:
@@ -351,7 +530,7 @@ binary_sensor:
     on_click:
       max_length: ${ep_click_max}
       then:
-        - script.execute: { id: fire_button, button: "B", action: click }
+        - script.execute: { id: on_click, btn: "B" }
     on_press:
       - script.execute: { id: hold_b, btn: "B" }
     on_release:
@@ -360,7 +539,7 @@ binary_sensor:
     on_click:
       max_length: ${ep_click_max}
       then:
-        - script.execute: { id: page_click, btn: "C" }
+        - script.execute: { id: on_click, btn: "C" }
     on_press:
       - script.execute: { id: hold_c, btn: "C" }
     on_release:
@@ -377,44 +556,88 @@ interval:
 
 font:
   - file: "gfonts://Roboto@500"
-    id: f_title
-    size: 24
+    id: f_value
+    size: 20
     glyphsets: [GF_Latin_Core]
   - file: "gfonts://Roboto"
-    id: f_row
-    size: 22
-    glyphsets: [GF_Latin_Core]
-  - file: "gfonts://Roboto"
-    id: f_small
+    id: f_label
     size: 15
     glyphsets: [GF_Latin_Core]
-  # Icon subset. Keep in sync with the icon names in docs/protocol.md.
-  - file:
+  # Icon subset. Keep in sync with ICONS in custom_components/esp_panel/const.py
+  # and the icon list in docs/protocol.md.
+  - file: &mdi
       type: web
       url: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
     id: f_icon
-    size: 20
-    glyphs:
-      - "\U000F0335" # bulb   (mdi-lightbulb)
-      - "\U000F081A" # door   (mdi-door)
-      - "\U000F033E" # lock   (mdi-lock)
-      - "\U000F050F" # temp   (mdi-thermometer)
-      - "\U000F0210" # fan    (mdi-fan)
-      - "\U000F0319" # disconnected marker (mdi-lan-disconnect)
+    size: ${ep_icon_size}
+    glyphs: &icon_glyphs
+      - "\U000F0335" # bulb      mdi-lightbulb
+      - "\U000F081A" # door      mdi-door
+      - "\U000F06D9" # garage    mdi-garage
+      - "\U000F05AE" # window    mdi-window-closed
+      - "\U000F033E" # lock      mdi-lock
+      - "\U000F0FC6" # unlock    mdi-lock-open-variant
+      - "\U000F050F" # temp      mdi-thermometer
+      - "\U000F058E" # humidity  mdi-water-percent
+      - "\U000F0210" # fan       mdi-fan
+      - "\U000F0425" # power     mdi-power
+      - "\U000F06A5" # plug      mdi-power-plug
+      - "\U000F0241" # flash     mdi-flash
+      - "\U000F040A" # play      mdi-play
+      - "\U000F03D8" # scene     mdi-palette
+      - "\U000F12A8" # button    mdi-gesture-tap-button
+      - "\U000F00AC" # blinds    mdi-blinds
+      - "\U000F04C3" # speaker   mdi-speaker
+      - "\U000F0502" # tv        mdi-television
+      - "\U000F0D91" # motion    mdi-motion-sensor
+      - "\U000F0004" # person    mdi-account
+      - "\U000F068A" # alarm     mdi-shield-home
+      - "\U000F070D" # vacuum    mdi-robot-vacuum
+      - "\U000F009A" # bell      mdi-bell
+      - "\U000F02FD" # info      mdi-information-outline
+      - "\U000F024B" # folder    mdi-folder
+      - "\U000F004D" # back      mdi-arrow-left
+      - "\U000F02DC" # home      mdi-home
+      - "\U000F04B9" # sofa      mdi-sofa
+      - "\U000F02E3" # bed       mdi-bed
+      - "\U000F0A70" # kitchen   mdi-silverware-fork-knife
+      - "\U000F09A0" # bath      mdi-shower
+      - "\U000F1239" # office    mdi-desk
+      - "\U000F010B" # car       mdi-car
+      - "\U000F024A" # garden    mdi-flower
+      - "\U000F0493" # cog       mdi-cog
+      - "\U000F0142" # (chevron-right, menu tiles and the C hint)
+      - "\U000F0141" # (chevron-left, the A hint)
+      - "\U000F0319" # (lan-disconnect, connection lost)
+  - file: *mdi
+    id: f_icon_small
+    size: 18
+    glyphs: *icon_glyphs
 
 display:
   - id: !extend disp
     lambda: |-
-      // Truncate to at most n UTF-8 code points.
-      auto clip = [](const std::string &s, size_t n) -> std::string {
-        size_t cps = 0, i = 0;
-        while (i < s.size()) {
-          if (cps == n) return s.substr(0, i);
-          unsigned char c = s[i];
-          i += c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : 4;
-          cps++;
+      using display::BaseFont;
+      // Shorten to fit max_w pixels, ending in "…" when cut.
+      auto fit = [&it](const std::string &s, BaseFont *font, int max_w) -> std::string {
+        int x1, y1, w, h;
+        it.get_text_bounds(0, 0, s.c_str(), font, TextAlign::TOP_LEFT, &x1, &y1, &w, &h);
+        if (w <= max_w) return s;
+        std::string t = s;
+        while (!t.empty()) {
+          size_t i = t.size() - 1;
+          while (i > 0 && ((unsigned char) t[i] & 0xC0) == 0x80) i--;
+          t.erase(i);
+          std::string c = t + "…";
+          it.get_text_bounds(0, 0, c.c_str(), font, TextAlign::TOP_LEFT, &x1, &y1, &w, &h);
+          if (w <= max_w) return c;
         }
-        return s;
+        return t;
+      };
+      auto text_w = [&it](const char *s, BaseFont *font) -> int {
+        int x1, y1, w, h;
+        it.get_text_bounds(0, 0, s, font, TextAlign::TOP_LEFT, &x1, &y1, &w, &h);
+        return w;
       };
       auto color_for = [](const std::string &name, Color dflt) -> Color {
         if (name == "ok") return Color(${ep_color_ok});
@@ -424,119 +647,159 @@ display:
         return dflt;
       };
       auto glyph_for = [](const std::string &icon) -> const char * {
-        if (icon == "bulb") return "\U000F0335";
-        if (icon == "door") return "\U000F081A";
-        if (icon == "lock") return "\U000F033E";
-        if (icon == "temp") return "\U000F050F";
-        if (icon == "fan") return "\U000F0210";
+        static const std::pair<const char *, const char *> map[] = {
+          {"bulb", "\U000F0335"}, {"door", "\U000F081A"}, {"garage", "\U000F06D9"},
+          {"window", "\U000F05AE"}, {"lock", "\U000F033E"}, {"unlock", "\U000F0FC6"},
+          {"temp", "\U000F050F"}, {"humidity", "\U000F058E"}, {"fan", "\U000F0210"},
+          {"power", "\U000F0425"}, {"plug", "\U000F06A5"}, {"flash", "\U000F0241"},
+          {"play", "\U000F040A"}, {"scene", "\U000F03D8"}, {"button", "\U000F12A8"},
+          {"blinds", "\U000F00AC"}, {"speaker", "\U000F04C3"}, {"tv", "\U000F0502"},
+          {"motion", "\U000F0D91"}, {"person", "\U000F0004"}, {"alarm", "\U000F068A"},
+          {"vacuum", "\U000F070D"}, {"bell", "\U000F009A"}, {"info", "\U000F02FD"},
+          {"folder", "\U000F024B"}, {"back", "\U000F004D"}, {"home", "\U000F02DC"},
+          {"sofa", "\U000F04B9"}, {"bed", "\U000F02E3"}, {"kitchen", "\U000F0A70"},
+          {"bath", "\U000F09A0"}, {"office", "\U000F1239"}, {"car", "\U000F010B"},
+          {"garden", "\U000F024A"}, {"cog", "\U000F0493"},
+        };
+        for (const auto &m : map)
+          if (icon == m.first) return m.second;
         return nullptr;
       };
 
       const int W = ${ep_width};
       const int H = it.get_height();
+      const int TH = ${ep_title_h}, FH = ${ep_footer_h}, GAP = ${ep_tile_gap};
+      const int COLS = ${ep_tile_cols}, ROWS = ${ep_tile_rows};
       const bool connected = api::global_api_server->is_connected();
+      const Color text(${ep_color_text}), label_c(${ep_color_label}), hint_c(${ep_color_hint});
       it.fill(Color::BLACK);
 
       // Full-screen message overlay (show_message)
       if (id(msg_active)) {
-        it.filled_rectangle(0, 0, W, ${ep_title_h}, Color(${ep_color_title_bg}));
-        it.print(8, ${ep_title_h} / 2, id(f_title), Color(${ep_color_text}), TextAlign::CENTER_LEFT,
-                 clip(id(msg_title), 24).c_str());
-        // Naive word wrap by character count.
-        const size_t per_line = 26;
-        std::string body = id(msg_body), line;
-        int y = ${ep_title_h} + 24;
+        it.filled_rectangle(0, 0, W, TH, Color(${ep_color_title_bg}));
+        it.print(8, TH / 2, id(f_value), text, TextAlign::CENTER_LEFT, fit(id(msg_title), id(f_value), W - 16).c_str());
+        // Word wrap by pixel width.
+        const std::string &body = id(msg_body);
+        int y = TH + 12;
         size_t pos = 0;
-        while (pos < body.size() && y < H - 10) {
-          size_t end = std::min(body.size(), pos + per_line);
-          size_t nl = body.find('\n', pos);
-          if (nl != std::string::npos && nl < end) end = nl;
-          else if (end < body.size()) {
-            size_t sp = body.rfind(' ', end);
-            if (sp != std::string::npos && sp > pos) end = sp;
+        while (pos < body.size() && y + 24 < H) {
+          size_t end = pos, best = std::string::npos;
+          while (end <= body.size()) {
+            if (end == body.size() || body[end] == ' ' || body[end] == '\n') {
+              if (text_w(body.substr(pos, end - pos).c_str(), id(f_value)) > W - 16) break;
+              best = end;
+              if (end == body.size() || body[end] == '\n') break;
+            }
+            end++;
           }
-          it.print(8, y, id(f_row), Color(${ep_color_text}), TextAlign::CENTER_LEFT,
-                   body.substr(pos, end - pos).c_str());
-          pos = end;
+          if (best == std::string::npos) best = std::min(body.size(), pos + 20);  // one long word
+          it.print(8, y, id(f_value), text, TextAlign::TOP_LEFT, body.substr(pos, best - pos).c_str());
+          pos = best;
           while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\n')) pos++;
-          y += ${ep_row_h};
+          y += 26;
         }
+        it.print(W / 2, H - FH / 2, id(f_label), hint_c, TextAlign::CENTER, "Press any button");
         return;
       }
 
-      if (!id(has_page)) {
-        it.print(W / 2, H / 2, id(f_row), Color(${ep_color_muted}), TextAlign::CENTER,
-                 connected ? "Waiting for Home Assistant…" : "Connecting…");
+      if (id(cur_screen) < 0 || !id(has_screen)) {
+        const char *msg = !connected ? "Connecting…" : id(cur_screen) < 0 ? "Waiting for Home Assistant…" : "Loading…";
+        it.print(W / 2, H / 2, id(f_value), Color(${ep_color_muted}), TextAlign::CENTER, msg);
         if (!connected)
-          it.print(W - 6, 6, id(f_icon), Color(${ep_color_alert}), TextAlign::TOP_RIGHT, "\U000F0319");
+          it.print(W - 6, 6, id(f_icon_small), Color(${ep_color_alert}), TextAlign::TOP_RIGHT, "\U000F0319");
         return;
       }
 
-      // Title bar: title left, index/count and disconnected marker right
-      it.filled_rectangle(0, 0, W, ${ep_title_h}, Color(${ep_color_title_bg}));
+      // Title bar: title left; climate, page x/y and the disconnected marker right
+      it.filled_rectangle(0, 0, W, TH, Color(${ep_color_title_bg}));
       int right = W - 8;
-      if (id(pg_count) > 1) {
+      if (id(hdr_show) && (!std::isnan(id(hdr_temp)) || !std::isnan(id(hdr_hum)))) {
         char buf[24];
-        snprintf(buf, sizeof(buf), "%d/%d", id(pg_index) + 1, id(pg_count));
-        int x1, y1, w, h;
-        it.get_text_bounds(right, ${ep_title_h} / 2, buf, id(f_small), TextAlign::CENTER_RIGHT, &x1, &y1, &w, &h);
-        it.print(right, ${ep_title_h} / 2, id(f_small), Color(${ep_color_label}), TextAlign::CENTER_RIGHT, buf);
-        right -= w + 8;
+        if (std::isnan(id(hdr_hum))) snprintf(buf, sizeof(buf), "%.1f°", id(hdr_temp));
+        else if (std::isnan(id(hdr_temp))) snprintf(buf, sizeof(buf), "%.0f%%", id(hdr_hum));
+        else snprintf(buf, sizeof(buf), "%.1f°  %.0f%%", id(hdr_temp), id(hdr_hum));
+        it.print(right, TH / 2, id(f_label), text, TextAlign::CENTER_RIGHT, buf);
+        right -= text_w(buf, id(f_label)) + 12;
+      }
+      if (id(scr_pages) > 1) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d/%d", id(scr_page) + 1, id(scr_pages));
+        it.print(right, TH / 2, id(f_label), label_c, TextAlign::CENTER_RIGHT, buf);
+        right -= text_w(buf, id(f_label)) + 8;
       }
       if (!connected) {
-        it.print(right, ${ep_title_h} / 2, id(f_icon), Color(${ep_color_alert}), TextAlign::CENTER_RIGHT, "\U000F0319");
+        it.print(right, TH / 2, id(f_icon_small), Color(${ep_color_alert}), TextAlign::CENTER_RIGHT, "\U000F0319");
+        right -= 26;
       }
-      it.print(8, ${ep_title_h} / 2, id(f_title), Color(${ep_color_text}), TextAlign::CENTER_LEFT,
-               clip(id(pg_title), 24).c_str());
+      it.print(8, TH / 2, id(f_value), text, TextAlign::CENTER_LEFT, fit(id(scr_title), id(f_value), right - 12).c_str());
 
-      // Notice banner under the title bar. With a notice, rows move down by the
-      // banner height and their spacing shrinks so the last row clears the footer.
-      int y = ${ep_row_y0};
-      int row_step = ${ep_row_h};
-      if (!id(pg_notice).empty()) {
-        const int top = ${ep_title_h}, nh = ${ep_notice_h};
-        it.filled_rectangle(0, top, W, nh, Color(${ep_color_notice_bg}));
-        it.print(W / 2, top + nh / 2, id(f_small), Color(${ep_color_text}), TextAlign::CENTER,
-                 clip(id(pg_notice), 40).c_str());
-        y += nh - (${ep_row_y0} - ${ep_title_h} - ${ep_row_h} / 2);
-        const int last_y = ${ep_footer_y} - ${ep_row_h};
-        if (${ep_max_rows} > 1)
-          row_step = std::min(row_step, (last_y - y) / (${ep_max_rows} - 1));
-      }
+      // Tiles
+      const auto &ts = id(tiles_s);
+      const auto &ti = id(tiles_i);
+      const int tw = (W - GAP * (COLS + 1)) / COLS;
+      const int th = (H - TH - FH - GAP * (ROWS + 1)) / ROWS;
+      const bool tall = th >= 72;
+      if (ts.empty())
+        it.print(W / 2, TH + (H - TH - FH) / 2, id(f_value), Color(${ep_color_muted}), TextAlign::CENTER, "Empty");
+      for (int i = 0; i < (int) ts.size(); i++) {
+        const auto &s = ts[i];
+        const std::string &label = s[0], &value = s[1], &unit = s[2], &color = s[3], &icon = s[4];
+        const int level = ti[i][0];
+        const bool menu = ti[i][1] >= 0, back = ti[i][2] != 0;
+        const int x = GAP + (i % COLS) * (tw + GAP);
+        const int y = TH + GAP + (i / COLS) * (th + GAP);
 
-      // Rows
-      for (size_t i = 0; i < id(pg_rows).size(); i++, y += row_step) {
-        const auto &r = id(pg_rows)[i];
-        const int level = id(pg_levels)[i];
-        const std::string &label = r[0], &value = r[1], &unit = r[2], &color = r[3], &icon = r[4];
+        Color bg(${ep_color_tile});
+        if (menu || back) bg = Color(${ep_color_tile_menu});
+        else if (color == "warn") bg = Color(${ep_color_tile_warn});
+        else if (color == "alert") bg = Color(${ep_color_tile_alert});
+        it.filled_rectangle(x, y, tw, th, bg);
 
-        int label_x = 8;
         const char *g = glyph_for(icon);
-        // With a level, the bulb sits next to the bar instead of the left column.
-        if (g != nullptr && !(level >= 0 && icon == "bulb")) {
-          it.print(8, y, id(f_icon), Color(${ep_color_label}), TextAlign::CENTER_LEFT, g);
-          label_x = 32;
+        if (g == nullptr && back) g = "\U000F004D";
+        if (g == nullptr && menu) g = "\U000F024B";
+        const Color accent = color_for(color, label_c);
+        if (g != nullptr)
+          it.print(x + 6, y + 5, id(f_icon), menu || back ? text : accent, TextAlign::TOP_LEFT, g);
+
+        std::string v = value;
+        if (!unit.empty() && !v.empty())
+          v += unit == "%" || unit.rfind("°", 0) == 0 ? unit : " " + unit;
+        const std::string name = label.empty() && back ? std::string("Back") : label;
+        if (menu) {
+          it.print(x + tw - 4, y + 7, id(f_icon_small), label_c, TextAlign::TOP_RIGHT, "\U000F0142");
         }
-        it.print(label_x, y, id(f_row), Color(${ep_color_label}), TextAlign::CENTER_LEFT, clip(label, 14).c_str());
+        if (tall) {
+          // icon top left; value above the label, both bottom left
+          if (!v.empty())
+            it.print(x + 6, y + th - 26, id(f_value), color_for(color, text), TextAlign::BOTTOM_LEFT,
+                     fit(v, id(f_value), tw - 12).c_str());
+        } else if (!v.empty()) {
+          // icon top left, value top right
+          const int room = tw - 12 - (g != nullptr ? ${ep_icon_size} + 4 : 0);
+          it.print(x + tw - 6, y + 7, id(f_value), color_for(color, text), TextAlign::TOP_RIGHT,
+                   fit(v, id(f_value), room).c_str());
+        }
+        it.print(x + 6, y + th - 7, id(f_label), label_c, TextAlign::BOTTOM_LEFT, fit(name, id(f_label), tw - 12).c_str());
 
         if (level >= 0) {
-          const int bx = ${ep_bar_x}, bw = ${ep_bar_w}, by = y - 6;
-          Color bulb = level > 0 ? Color(100 + level * 155 / 100, 80 + level * 120 / 100, 0) : Color(70, 70, 70);
-          it.print(bx - 4, y, id(f_icon), bulb, TextAlign::CENTER_RIGHT, "\U000F0335");
-          it.rectangle(bx, by, bw, 12, Color(90, 90, 90));
-          int fw = (bw - 4) * level / 100;
-          if (fw > 0) it.filled_rectangle(bx + 2, by + 2, fw, 8, Color(${ep_color_warn}));
+          const int bw = tw - 12, fw = bw * level / 100;
+          it.filled_rectangle(x + 6, y + th - 5, bw, 3, Color(70, 70, 70));
+          if (fw > 0) it.filled_rectangle(x + 6, y + th - 5, fw, 3, Color(${ep_color_warn}));
         }
 
-        std::string v = clip(value, 10);
-        if (!unit.empty()) v += unit == "%" || unit == "°" || unit.rfind("°", 0) == 0 ? unit : " " + unit;
-        it.print(W - 8, y, id(f_row), color_for(color, Color(${ep_color_text})), TextAlign::CENTER_RIGHT, v.c_str());
+        if (i == id(focus)) {
+          const Color fc(${ep_color_focus});
+          for (int k = 0; k < 3; k++) it.rectangle(x - 1 + k, y - 1 + k, tw + 2 - 2 * k, th + 2 - 2 * k, fc);
+        }
       }
 
-      // Footer hints, centred over buttons A / B / C
-      const int hx[3] = {${ep_hint_a_x}, ${ep_hint_b_x}, ${ep_hint_c_x}};
-      for (int i = 0; i < 3; i++) {
-        const auto &h = id(pg_hints)[i];
-        if (!h.empty())
-          it.print(hx[i], ${ep_footer_y}, id(f_small), Color(${ep_color_hint}), TextAlign::CENTER, clip(h, 8).c_str());
+      // Footer hints over buttons A / B / C
+      const int fy = H - FH / 2;
+      it.print(${ep_hint_a_x}, fy, id(f_icon_small), hint_c, TextAlign::CENTER, "\U000F0141");
+      it.print(${ep_hint_c_x}, fy, id(f_icon_small), hint_c, TextAlign::CENTER, "\U000F0142");
+      if (!ts.empty()) {
+        const int f = id(focus);
+        const char *b = ti[f][2] ? "Back" : ti[f][1] >= 0 ? "Open" : ts[f][6].c_str();
+        it.print(${ep_hint_b_x}, fy, id(f_label), hint_c, TextAlign::CENTER, b);
       }

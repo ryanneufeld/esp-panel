@@ -1,0 +1,12 @@
+# Same as host-test.yaml with a 3x3 tile grid.
+substitutions:
+  name: esp-panel-test-9
+  friendly_name: ESP Panel Test 9
+  ep_tile_rows: "3"
+  ep_icon_size: "24"
+
+packages:
+  esp_panel: !include ../../esphome/esp_panel.yaml
+  touch: !include ../../esphome/addons/touch.yaml
+  board: !include host-board.yaml
+  touch_sim: !include host-touch.yaml
