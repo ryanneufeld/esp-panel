@@ -1,4 +1,4 @@
-# ESP Panel
+# <img src="docs/images/icon.svg" width="48" align="top" alt=""> ESP Panel
 
 Home Assistant tile menus on cheap ESP32 displays with physical buttons. Flash
 the firmware once; choose what the panel shows from Home Assistant.

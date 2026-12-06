@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- ESP Panel: a 3x2 tile menu on a panel with three buttons. Colours from the firmware palette. -->
+  <rect x="16" y="14" width="224" height="228" rx="30" fill="#1E3C78"/>
+  <rect x="30" y="28" width="196" height="156" rx="14" fill="#0E0E14"/>
+  <g fill="#3A3A48">
+    <rect x="100" y="40" width="56" height="62" rx="8"/>
+    <rect x="160" y="40" width="56" height="62" rx="8"/>
+    <rect x="40" y="110" width="56" height="62" rx="8"/>
+    <rect x="160" y="110" width="56" height="62" rx="8"/>
+  </g>
+  <rect x="100" y="110" width="56" height="62" rx="8" fill="#FFC800"/>
+  <rect x="40" y="40" width="56" height="62" rx="8" fill="#3A3A48"/>
+  <rect x="43.5" y="43.5" width="49" height="55" rx="5" fill="none" stroke="#FFFFFF" stroke-width="7"/>
+  <g fill="#A9BEE8">
+    <rect x="46" y="204" width="44" height="16" rx="8"/>
+    <rect x="106" y="204" width="44" height="16" rx="8"/>
+    <rect x="166" y="204" width="44" height="16" rx="8"/>
+  </g>
+</svg>
