@@ -7,6 +7,12 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   firmware:
@@ -32,3 +38,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" dist/*.bin --clobber
+
+  # Browser installer (ESP Web Tools) on GitHub Pages, with the factory image
+  # copied into the site: release downloads don't allow cross-origin fetches.
+  pages:
+    needs: firmware
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: dist
+      - name: Build site
+        env:
+          VERSION: ${{ github.event.release.tag_name || github.sha }}
+        run: |
+          mkdir _site
+          cp web/index.html docs/images/icon.svg docs/images/menu.png docs/images/submenu.png _site/
+          cp dist/esp-panel-m5stack-basic.factory.bin _site/
+          cat > _site/manifest.json <<JSON
+          {
+            "name": "ESP Panel (M5Stack Basic)",
+            "version": "${VERSION#v}",
+            "home_assistant_domain": "esphome",
+            "new_install_prompt_erase": true,
+            "builds": [
+              {
+                "chipFamily": "ESP32",
+                "parts": [{ "path": "esp-panel-m5stack-basic.factory.bin", "offset": 0 }]
+              }
+            ]
+          }
+          JSON
+          ls -l _site && cat _site/manifest.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - id: deploy
+        uses: actions/deploy-pages@v4

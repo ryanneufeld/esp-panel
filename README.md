@@ -57,6 +57,10 @@ substitutions:
 
 ### 1. Flash the panel
 
+**Easiest: [install from your browser](https://ryanneufeld.github.io/esp-panel/)**
+(Chrome or Edge on a desktop). Connect the panel over USB-C, click **Install
+ESP Panel**, then enter your Wi-Fi.
+
 **Prebuilt firmware (no ESPHome setup needed):** download
 `esp-panel-m5stack-basic.factory.bin` from the
 [latest release](https://github.com/ryanneufeld/esp-panel/releases/latest),

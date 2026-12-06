@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESP Panel installer</title>
+  <link rel="icon" href="icon.svg">
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: light dark; --accent: #1e3c78; }
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+    header { display: flex; gap: .75rem; align-items: center; }
+    header img { width: 48px; height: 48px; }
+    h1 { margin: 0; }
+    .shots { display: flex; gap: .75rem; flex-wrap: wrap; margin: 1.25rem 0; }
+    .shots img { width: 320px; max-width: 100%; border-radius: 6px; }
+    .install { margin: 1.5rem 0; }
+    esp-web-install-button button[slot="activate"] {
+      font: inherit; font-weight: 600; padding: .7rem 1.4rem; border: 0; border-radius: 6px;
+      background: var(--accent); color: #fff; cursor: pointer;
+    }
+    ol li { margin: .35rem 0; }
+    code { background: rgba(127,127,127,.15); padding: .1em .3em; border-radius: 4px; }
+    .muted { opacity: .75; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icon.svg" alt="">
+    <h1>ESP Panel</h1>
+  </header>
+  <p>Home Assistant tile menus on an M5Stack Basic: three buttons, menus that
+  page and nest, live entity states and your dashboard's icons.</p>
+
+  <div class="shots">
+    <img src="menu.png" alt="Home menu with tiles">
+    <img src="submenu.png" alt="Garage submenu with a Back tile">
+  </div>
+
+  <h2>1. Flash the panel</h2>
+  <p>Connect the M5Stack Basic with USB-C, then:</p>
+  <div class="install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install ESP Panel</button>
+      <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs a secure (https) page.</span>
+    </esp-web-install-button>
+  </div>
+  <p class="muted">Version <span id="version">…</span>. After flashing, the installer
+  asks for your Wi-Fi. If your computer doesn't see the device, install the
+  <a href="https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers">CP210x driver</a>
+  (older units use a CH9102 chip and its driver).</p>
+
+  <h2>2. Add it to Home Assistant</h2>
+  <ol>
+    <li>Home Assistant finds the new ESPHome device: <b>Settings → Devices &amp; services</b> → configure it.</li>
+    <li>On that ESPHome device, choose <b>Configure</b> and turn on
+      <b>Allow the device to perform Home Assistant actions</b>.</li>
+    <li>Install <b>ESP Panel</b> from HACS, restart Home Assistant, then
+      <b>Add integration → ESP Panel</b> and pick a dashboard or build menus.</li>
+  </ol>
+
+  <p>Docs, BTC standing base support and the 3×3 grid:
+  <a href="https://github.com/ryanneufeld/esp-panel">github.com/ryanneufeld/esp-panel</a></p>
+
+  <script>
+    fetch("manifest.json").then(r => r.json()).then(m => {
+      document.getElementById("version").textContent = m.version;
+    });
+  </script>
+</body>
+</html>
