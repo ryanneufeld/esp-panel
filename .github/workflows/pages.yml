@@ -40,14 +40,19 @@ jobs:
           if [ -n "$RUN_ID" ]; then
             gh run download "$RUN_ID" -n firmware -D dist
           else
+            # By hand: serve the latest release, labelled with its tag
             gh release download --pattern '*.factory.bin' -D dist
+            echo "RELEASE_TAG=$(gh release view --json tagName -q .tagName)" >> "$GITHUB_ENV"
           fi
           ls -l dist
       - name: Build site
         env:
           TAG: ${{ github.event.workflow_run.head_branch }}
         run: |
-          case "$TAG" in v*) VERSION="$TAG" ;; *) VERSION="$(git describe --tags --always)" ;; esac
+          case "$TAG" in
+            v*) VERSION="$TAG" ;;
+            *) VERSION="${RELEASE_TAG:-$(git describe --tags --always)}" ;;
+          esac
           mkdir _site
           cp web/index.html docs/images/icon.svg docs/images/menu.png docs/images/submenu.png _site/
           cp dist/esp-panel-m5stack-basic.factory.bin _site/
