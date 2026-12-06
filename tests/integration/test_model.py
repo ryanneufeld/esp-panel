@@ -71,7 +71,7 @@ def test_manual_tree_parents_loops_and_legacy_ids() -> None:
     options = {
         "pages": [
             {"title": "Legacy"},  # 1.x page without id -> "p0"
-            {"id": "a", "title": "A", "parent": "p0", "icon": "sofa", "rows": [{"entity": "light.x", "label": "X"}]},
+            {"id": "a", "title": "A", "parent": "p0", "icon": "mdi:sofa", "rows": [{"entity": "light.x", "label": "X", "icon": "hass:x"}]},
             {"id": "b", "title": "B", "parent": "c"},
             {"id": "c", "title": "C", "parent": "b"},  # loop b <-> c
             {"id": "d", "title": "D", "parent": "missing"},
@@ -82,7 +82,7 @@ def test_manual_tree_parents_loops_and_legacy_ids() -> None:
     assert [m.title for m in root.menus] == ["Legacy", "B", "D"]
     legacy = root.menus[0]
     assert legacy.menus[0].title == "A"
-    assert legacy.menus[0].icon == "sofa"
+    assert legacy.menus[0].icon == "mdi:sofa"
     assert legacy.menus[0].tiles == (TileConfig("light.x", "X"),)
     assert [m.title for m in root.menus[1].menus] == ["C"]
 

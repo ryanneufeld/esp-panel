@@ -30,11 +30,11 @@ from .const import (
     CONF_ROWS,
     CONF_SOURCE,
     CONF_TITLE,
-    ICONS,
     MAX_TILES,
     SOURCE_DASHBOARD,
     SOURCE_MANUAL,
 )
+from .icons import BUILTIN_MDI
 from .sources import entry_dashboard, entry_source
 from .sources.dashboard import (
     DashboardError,
@@ -47,7 +47,6 @@ from .sources.manual import page_id, parents
 CONF_ENTITIES = "entities"
 CONF_PAGE = "page"
 CONF_ROW = "row"
-ICON_AUTO = "auto"
 TOP_LEVEL = "top"
 
 
@@ -55,14 +54,19 @@ def _suggested(value: Any) -> dict[str, Any]:
     return {"suggested_value": value}
 
 
-def _icon_selector() -> selector.SelectSelector:
-    return selector.SelectSelector(
-        selector.SelectSelectorConfig(
-            options=[ICON_AUTO, *(i for i in ICONS if i not in ("folder",))],
-            mode=selector.SelectSelectorMode.DROPDOWN,
-            translation_key="icon",
-        )
-    )
+def _icon_suggestion(icon: str | None) -> dict[str, Any]:
+    """Show 2.0 built-in names as their MDI icon in the picker."""
+    if icon and not icon.startswith("mdi:") and (name := BUILTIN_MDI.get(icon)):
+        icon = f"mdi:{name}"
+    return _suggested(icon if icon and icon.startswith("mdi:") else None)
+
+
+def _set_icon(target: dict[str, Any], icon: str | None) -> None:
+    """Empty means automatic: the entity's own icon, or a folder for menus."""
+    if icon:
+        target[CONF_ICON] = icon
+    else:
+        target.pop(CONF_ICON, None)
 
 
 def dashboard_selector(dashboards: dict[str, str]) -> selector.SelectSelector:
@@ -378,11 +382,7 @@ class EspPanelOptionsFlow(OptionsFlow):
         page = self.page
         if user_input is not None:
             page[CONF_TITLE] = user_input[CONF_TITLE]
-            icon = user_input.get(CONF_ICON, ICON_AUTO)
-            if icon and icon != ICON_AUTO:
-                page[CONF_ICON] = icon
-            else:
-                page.pop(CONF_ICON, None)
+            _set_icon(page, user_input.get(CONF_ICON))
             self._set_parent(page, user_input.get(CONF_PARENT))
             self._changed()
             return await self.async_step_page()
@@ -392,7 +392,7 @@ class EspPanelOptionsFlow(OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_TITLE, default=page.get(CONF_TITLE, "")): selector.TextSelector(),
-                    vol.Optional(CONF_ICON, default=page.get(CONF_ICON, ICON_AUTO)): _icon_selector(),
+                    vol.Optional(CONF_ICON, description=_icon_suggestion(page.get(CONF_ICON))): selector.IconSelector(),
                     vol.Required(CONF_PARENT, default=current_parent): self._parent_selector(
                         self._descendants(page[CONF_PAGE_ID])
                     ),
@@ -512,11 +512,7 @@ class EspPanelOptionsFlow(OptionsFlow):
                 row[CONF_LABEL] = label
             else:
                 row.pop(CONF_LABEL, None)
-            icon = user_input.get(CONF_ICON, ICON_AUTO)
-            if icon and icon != ICON_AUTO:
-                row[CONF_ICON] = icon
-            else:
-                row.pop(CONF_ICON, None)
+            _set_icon(row, user_input.get(CONF_ICON))
             self._changed()
             return await self.async_step_row()
         return self.async_show_form(
@@ -525,7 +521,7 @@ class EspPanelOptionsFlow(OptionsFlow):
                 {
                     vol.Required(CONF_ENTITY, default=row[CONF_ENTITY]): selector.EntitySelector(),
                     vol.Optional(CONF_LABEL, description=_suggested(row.get(CONF_LABEL))): selector.TextSelector(),
-                    vol.Optional(CONF_ICON, default=row.get(CONF_ICON, ICON_AUTO)): _icon_selector(),
+                    vol.Optional(CONF_ICON, description=_icon_suggestion(row.get(CONF_ICON))): selector.IconSelector(),
                 }
             ),
         )

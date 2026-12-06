@@ -216,6 +216,7 @@ def render_tile(
     entity_id: str = "",
     label: str | None = None,
     icon: str | None = None,
+    glyph: str | None = None,
     translate: Translator | None = None,
     precision: int | None = None,
     strip: Sequence[str | None] = (),
@@ -226,6 +227,9 @@ def render_tile(
 
     `id` is the entity id; the device sends it back in `press` events. `act`
     (the B hint) is set when pressing the tile does something.
+
+    `glyph` is the MDI codepoint the device draws. `icon` is a built-in name
+    for 2.0 firmware; without one, it is guessed from the domain ("none": no icon).
     """
     if state is None:
         tile: dict[str, Any] = {
@@ -235,6 +239,8 @@ def render_tile(
         }
         if icon in ICONS and icon != "none":
             tile["icon"] = icon
+        if glyph:
+            tile["glyph"] = glyph
         if entity_id:
             tile["id"] = entity_id
         return tile
@@ -251,9 +257,11 @@ def render_tile(
         tile["color"] = color
     if (level := state_level(state)) is not None:
         tile["level"] = level
-    glyph = icon if icon in ICONS else state_icon(state)
-    if glyph and glyph != "none":
-        tile["icon"] = glyph
+    builtin = icon if icon in ICONS else state_icon(state)
+    if builtin and builtin != "none":
+        tile["icon"] = builtin
+    if glyph:
+        tile["glyph"] = glyph
     tile["id"] = entity_id or state.entity_id
     if (action := tile_action(state)) is not None:
         tile["act"] = action[0]

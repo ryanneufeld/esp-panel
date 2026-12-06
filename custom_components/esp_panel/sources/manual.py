@@ -29,6 +29,13 @@ ROOT_TITLE = "Home"
 PLACEHOLDER = MenuConfig(title="ESP Panel", notice="Add menus in the integration options")
 
 
+def valid_icon(icon: object) -> str | None:
+    """`mdi:…` (2.1+) or a built-in name (2.0)."""
+    if isinstance(icon, str) and (icon.startswith("mdi:") or icon in ICONS):
+        return icon
+    return None
+
+
 def page_id(raw: Mapping[str, Any], index: int) -> str:
     """Stable id of a stored page. Pages saved before 2.0 have none."""
     return str(raw.get(CONF_PAGE_ID) or f"p{index}")
@@ -70,17 +77,17 @@ def menu_from_options(options: Mapping[str, Any]) -> MenuConfig:
             TileConfig(
                 entity_id=r[CONF_ENTITY],
                 label=r.get(CONF_LABEL) or None,
-                icon=r.get(CONF_ICON) or None,
+                icon=valid_icon(r.get(CONF_ICON)),
             )
             for r in (raw.get(CONF_ROWS) or [])[:MAX_TILES]
             if r.get(CONF_ENTITY)
         )
-        icon = raw.get(CONF_ICON)
+        icon = valid_icon(raw.get(CONF_ICON))
         return MenuConfig(
             title=raw.get(CONF_TITLE) or "Untitled",
             tiles=tiles,
             menus=tuple(build(c) for c in ids if parent_of[c] == pid),
-            icon=icon if icon in ICONS else None,
+            icon=icon,
         )
 
     top = [build(pid) for pid in ids if parent_of[pid] is None]

@@ -5,7 +5,8 @@ Mapping rules (also in the README):
 - Each view, in order, becomes a menu titled with the view title, shown as a
   tile on the root menu (titled with the dashboard title, else "Home"). A
   dashboard with a single usable view uses that view as the root.
-- The view's icon becomes the menu tile's icon when the panel has a match.
+- Card and view icons are kept (any `mdi:` icon); entities without one get
+  the icon HA's dashboards would show.
 - Views with `visible: false` (or an empty list) or a path starting with `_` are skipped.
 - `sections` views: cards are walked through `sections[].cards[]` in order.
 - Stack and grid cards are walked into.
@@ -38,54 +39,6 @@ DEFAULT_DASHBOARD = "lovelace"
 
 STACK_CARDS = frozenset({"vertical-stack", "horizontal-stack", "grid"})
 ROW_CARDS = frozenset({"tile", "button"})
-
-# MDI icon name fragments -> built-in glyphs, first match wins.
-MDI_GLYPHS = (
-    ("lightbulb", "bulb"),
-    ("lamp", "bulb"),
-    ("ceiling-light", "bulb"),
-    ("garage", "garage"),
-    ("door", "door"),
-    ("gate", "door"),
-    ("window", "window"),
-    ("lock-open", "unlock"),
-    ("lock", "lock"),
-    ("thermometer", "temp"),
-    ("thermostat", "temp"),
-    ("water-percent", "humidity"),
-    ("fan", "fan"),
-    ("power-plug", "plug"),
-    ("power", "power"),
-    ("flash", "flash"),
-    ("lightning", "flash"),
-    ("blinds", "blinds"),
-    ("curtains", "blinds"),
-    ("speaker", "speaker"),
-    ("television", "tv"),
-    ("motion", "motion"),
-    ("account", "person"),
-    ("shield", "alarm"),
-    ("robot-vacuum", "vacuum"),
-    ("bell", "bell"),
-    ("sofa", "sofa"),
-    ("bed", "bed"),
-    ("silverware", "kitchen"),
-    ("fridge", "kitchen"),
-    ("stove", "kitchen"),
-    ("shower", "bath"),
-    ("bathtub", "bath"),
-    ("toilet", "bath"),
-    ("desk", "office"),
-    ("laptop", "office"),
-    ("monitor", "office"),
-    ("car", "car"),
-    ("flower", "garden"),
-    ("tree", "garden"),
-    ("leaf", "garden"),
-    ("cog", "cog"),
-    ("home", "home"),
-)
-
 
 class DashboardError(Exception):
     """The dashboard could not be loaded or understood."""
@@ -151,11 +104,9 @@ class _ViewScan:
     ignored: int = 0
 
 
-def _glyph(icon: Any) -> str | None:
-    if not isinstance(icon, str):
-        return None
-    name = icon.removeprefix("mdi:")
-    return next((glyph for frag, glyph in MDI_GLYPHS if frag in name), None)
+def _icon(icon: Any) -> str | None:
+    """Card and view icons pass through; the panel draws any `mdi:` icon."""
+    return icon if isinstance(icon, str) and icon.startswith("mdi:") else None
 
 
 def _name(value: Any) -> str | None:
@@ -165,7 +116,7 @@ def _name(value: Any) -> str | None:
 def _row(entity: Any, name: Any = None, icon: Any = None) -> TileConfig | None:
     if not isinstance(entity, str) or "." not in entity:
         return None
-    return TileConfig(entity_id=entity, label=_name(name), icon=_glyph(icon))
+    return TileConfig(entity_id=entity, label=_name(name), icon=_icon(icon))
 
 
 def _view_cards(view: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -230,7 +181,7 @@ def menu_from_dashboard(
             MenuConfig(
                 title=title,
                 tiles=tuple(scan.rows[:MAX_TILES]),
-                icon=_glyph(view.get("icon")),
+                icon=_icon(view.get("icon")),
                 notice=f"{scan.ignored} cards ignored" if debug and scan.ignored else None,
             )
         )

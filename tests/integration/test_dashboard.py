@@ -40,7 +40,7 @@ def test_masonry_view_tiles() -> None:
     garage = menu_from_dashboard(FIXTURE).menus[0]
     assert [(t.entity_id, t.label, t.icon) for t in garage.tiles] == [
         ("light.garage", None, None),
-        ("cover.garage_door", "Door", "garage"),
+        ("cover.garage_door", "Door", "mdi:garage-variant"),
         ("switch.heater", None, None),
         ("sensor.not_toggleable", None, None),
     ]
@@ -65,7 +65,7 @@ def test_sections_view_and_stacks() -> None:
 def test_single_view_is_the_root_and_view_icons() -> None:
     view = {"title": "Only", "icon": "mdi:sofa-outline", "cards": [{"type": "tile", "entity": "light.x"}]}
     root = menu_from_dashboard({"views": [view]})
-    assert (root.title, root.icon, len(root.tiles)) == ("Only", "sofa", 1)
+    assert (root.title, root.icon, len(root.tiles)) == ("Only", "mdi:sofa-outline", 1)
 
 
 def test_overflow_is_capped(caplog: pytest.LogCaptureFixture) -> None:

@@ -1,2 +1,3 @@
 esphome==2026.11.2
 aiohttp
+fonttools  # tools/gen_mdi.py

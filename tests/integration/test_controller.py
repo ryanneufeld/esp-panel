@@ -76,9 +76,11 @@ async def test_setup_pushes_root_screen(hass: HomeAssistant, fake_panel: FakePan
     }
     assert (root["show"], root["reset"]) == (True, True)
     assert root["tiles"] == [
-        {"label": "Garage", "icon": "garage", "go": 1},
-        {"label": "Climate", "icon": "folder", "go": 3},
-        {"label": "Fan", "value": "Off", "color": "ok", "icon": "power", "id": "switch.fan", "act": "Toggle"},
+        {"label": "Garage", "go": 1, "icon": "garage", "glyph": "F06D9"},
+        {"label": "Climate", "go": 3, "icon": "folder", "glyph": "F024B"},
+        # HA's switch icon for "off" (toggle-switch-variant-off); 2.0 firmware gets "power"
+        {"label": "Fan", "value": "Off", "color": "ok", "icon": "power", "glyph": "F1A26",
+         "id": "switch.fan", "act": "Toggle"},
     ]
 
 
@@ -90,11 +92,11 @@ async def test_ready_sends_every_screen_current_last(hass: HomeAssistant, fake_p
     ]
     garage, shop = sent[0], sent[1]
     assert (garage["up"], garage["up_focus"]) == (0, 0)
-    assert garage["tiles"][0] == {"back": True, "label": "Back", "icon": "back"}
-    assert garage["tiles"][1] == {"label": "Workshop", "icon": "folder", "go": 2}
+    assert garage["tiles"][0] == {"back": True, "label": "Back", "icon": "back", "glyph": "F004D"}
+    assert garage["tiles"][1] == {"label": "Workshop", "go": 2, "icon": "folder", "glyph": "F024B"}
     assert garage["tiles"][2] == {
         "label": "Light", "value": "On", "color": "warn", "level": 50, "icon": "bulb",
-        "id": "light.garage", "act": "Toggle",
+        "glyph": "F0335", "id": "light.garage", "act": "Toggle",
     }  # "Garage light" in the Garage menu
     assert garage["tiles"][3]["label"] == "Door"
     assert garage["tiles"][3]["value"] == "Closed"  # HA translation for door/off
@@ -236,6 +238,42 @@ async def test_labels_drop_device_area_and_menu_names(hass: HomeAssistant, fake_
     assert labels == ["Saw", "Main light", "Garage Main"]
 
 
+async def test_icons_follow_ha(hass: HomeAssistant, fake_panel: FakePanel) -> None:
+    """Same order as the dashboard: tile override, entity setting, attribute, HA defaults."""
+    reg = er.async_get(hass)
+    reg.async_get_or_create("light", "test", "custom", suggested_object_id="custom")
+    reg.async_update_entity("light.custom", icon="mdi:ceiling-light")
+    hass.states.async_set("light.custom", "on")
+    hass.states.async_set("light.off", "off")
+    hass.states.async_set("binary_sensor.door", "on", {"device_class": "door"})
+    hass.states.async_set("sensor.attr", "1", {"icon": "mdi:car-battery"})
+    hass.states.async_set("sensor.battery", "15", {"device_class": "battery"})
+    hass.states.async_set("sensor.odd", "1", {"icon": "hass:not-mdi"})
+    rows = [
+        {"entity": "light.custom"},
+        {"entity": "light.off"},
+        {"entity": "binary_sensor.door"},
+        {"entity": "sensor.attr"},
+        {"entity": "light.off", "icon": "mdi:desk-lamp"},
+        {"entity": "light.off", "icon": "bulb"},  # 2.0 built-in name
+        {"entity": "light.off", "icon": "none"},
+        {"entity": "sensor.battery"},
+    ]
+    await setup_panel(hass, fake_panel, {"pages": [{"title": "Icons", "rows": rows}]})
+    await _event(hass, type="ready", cache="24", tiles="9", index="")
+    tiles = _sent(fake_panel)[-1]["tiles"]
+    assert [(t.get("glyph"), t.get("icon")) for t in tiles[:8]] == [
+        ("F0769", "bulb"),  # ceiling-light, set on the entity
+        ("F0E4F", "bulb"),  # lightbulb-off: HA's light icon for "off"
+        ("F081C", "door"),  # door-open
+        ("F010C", None),  # car-battery from the attribute; no built-in match
+        ("F095F", "bulb"),  # desk-lamp override
+        ("F0335", "bulb"),
+        (None, None),
+        ("F007A", None),  # battery-10 from HA's range icons
+    ]
+
+
 async def test_display_precision(hass: HomeAssistant, fake_panel: FakePanel) -> None:
     reg = er.async_get(hass)
     reg.async_get_or_create("sensor", "test", "temp", suggested_object_id="temp")
@@ -287,6 +325,6 @@ async def test_placeholder_without_options(hass: HomeAssistant, fake_panel: Fake
     screen = _sent(fake_panel)[-1]
     assert screen["title"] == "ESP Panel"
     assert screen["tiles"] == [
-        {"label": "Add menus in the integration options", "color": "muted", "icon": "info"}
+        {"label": "Add menus in the integration options", "color": "muted", "icon": "info", "glyph": "F02FD"}
     ]
 

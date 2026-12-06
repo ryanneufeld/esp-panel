@@ -91,7 +91,7 @@ async def test_add_menus_tiles_and_save(hass: HomeAssistant, fake_panel: FakePan
     # The panel picked up the new menus: Home is the root with Office as a tile.
     last = json.loads(fake_panel.set_page_calls[-1].data["payload"])
     assert (last["title"], last["count"]) == ("Home", 2)
-    assert last["tiles"][0] == {"label": "Office", "icon": "folder", "go": 1}
+    assert last["tiles"][0] == {"label": "Office", "go": 1, "icon": "folder", "glyph": "F024B"}
 
 
 OPTIONS = {
@@ -116,18 +116,18 @@ async def test_legacy_pages_get_ids_and_nest(hass: HomeAssistant, fake_panel: Fa
     await ed.menu("edit_page")
     parent_options = [o["value"] for o in ed.result["data_schema"].schema["parent"].config["options"]]
     assert parent_options == ["top", "p0", "p2"]  # not itself
-    await ed.submit({"title": "Two", "icon": "sofa", "parent": "p0"})
+    await ed.submit({"title": "Two", "icon": "mdi:sofa", "parent": "p0"})
     await ed.menu("init")
     await _open_page(ed, 0)  # One: Two (its child) can't become its parent
     await ed.menu("edit_page")
     parent_options = [o["value"] for o in ed.result["data_schema"].schema["parent"].config["options"]]
     assert parent_options == ["top", "p2"]
-    await ed.submit({"title": "One", "icon": "auto", "parent": "top"})
+    await ed.submit({"title": "One", "parent": "top"})
     await ed.menu("init")
     await ed.menu("save")
     pages = ed.entry.options["pages"]
     assert [(p["id"], p.get("parent"), p.get("icon")) for p in pages] == [
-        ("p0", None, None), ("p1", "p0", "sofa"), ("p2", None, None)
+        ("p0", None, None), ("p1", "p0", "mdi:sofa"), ("p2", None, None)
     ]
 
 
@@ -164,7 +164,7 @@ async def test_edit_reorder_delete_tiles(hass: HomeAssistant, fake_panel: FakePa
     assert ed.result["description_placeholders"]["row"] == "Lamp A (light.a)"
 
     await ed.menu("edit_row")
-    await ed.submit({"entity": "light.a", "label": " Desk ", "icon": "bulb"})
+    await ed.submit({"entity": "light.a", "label": " Desk ", "icon": "mdi:desk-lamp"})
     await ed.menu("move_row_down")
     assert ed.result["description_placeholders"]["position"] == "2 of 3"
     await ed.menu("page")
@@ -175,7 +175,7 @@ async def test_edit_reorder_delete_tiles(hass: HomeAssistant, fake_panel: FakePa
     await ed.menu("select_row")
     await ed.submit({"row": "1"})
     await ed.menu("edit_row")
-    await ed.submit({"entity": "light.a", "label": "", "icon": "auto"})  # clear overrides
+    await ed.submit({"entity": "light.a", "label": ""})  # clear overrides
     await ed.menu("page")
     await ed.menu("init")
     await ed.menu("save")

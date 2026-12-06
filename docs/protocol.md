@@ -69,7 +69,8 @@ One screen:
 | `tiles[].value`, `unit` | string? | Pre-formatted by HA. Unit appended (no space for `%` and `°…`) |
 | `tiles[].color` | `ok` \| `warn` \| `alert` \| `muted` \| null | Value colour; `warn` and `alert` also tint the tile |
 | `tiles[].level` | int 0–100? | Bar along the bottom of the tile |
-| `tiles[].icon` | string? | One of the icon names below. Unknown = no icon (menus fall back to `folder`) |
+| `tiles[].glyph` | string? | Since 2.1: any [Material Design Icons](https://pictogrammers.com/library/mdi/) 7.4.47 icon, as its hex codepoint (`"F0335"`). Wins over `icon`. 2.0 firmware ignores it |
+| `tiles[].icon` | string? | One of the built-in names below; the fallback for 2.0 firmware. Unknown = no icon (menus fall back to `folder`) |
 | `tiles[].id` | string? | Sent back in `press` events. HA uses the entity id |
 | `tiles[].act` | string? | B's footer hint, e.g. `Toggle`, `Run`, `Press`, `Lock`. Without it B does nothing on this tile |
 | `tiles[].go` | int? | Makes it a menu tile: B opens screen `go` |
@@ -78,7 +79,7 @@ One screen:
 | `focus` | int? | With `show`: tile to focus |
 | `reset` | bool? | Clear the screen cache before storing this screen |
 
-Icons: `bulb door garage window lock unlock temp humidity fan power plug flash
+Built-in icon names: `bulb door garage window lock unlock temp humidity fan power plug flash
 play scene button blinds speaker tv motion person alarm vacuum bell info folder
 back home sofa bed kitchen bath office car garden cog`.
 

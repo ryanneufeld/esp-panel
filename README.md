@@ -35,6 +35,10 @@ humidifiers; **Run** for scenes and scripts; **Press** for buttons; **Lock** for
 an unlocked lock (the panel never unlocks). Other tiles only show their state.
 Any button dismisses a message.
 
+Tiles show the same icons as your dashboards: the card's icon, the icon set
+on the entity, or HA's default for its type and state (a light that's off gets
+the "off" bulb). The firmware carries the full Material Design Icons set.
+
 Tiles are small, so labels drop the entity's device, area and menu name from
 the front ("Garage Light" in the Garage menu is "Light"), and the footer shows
 the focused tile's full label. Labels you set yourself are used as they are.
@@ -70,10 +74,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.0.1
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.0.1
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.1.0
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.1.0
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.0.1
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.1.0
 
 api:
   encryption:
@@ -125,7 +129,8 @@ Open **Configure** to edit menus:
 - **Edit a menu**: rename it, pick the icon its tile shows in the parent menu,
   move it into another menu, add tiles, reorder or delete menus. Deleting a
   menu moves its submenus up one level.
-- **Edit a tile**: change the entity, set a short label, pick an icon, reorder or delete it.
+- **Edit a tile**: change the entity, set a short label, pick any icon (empty:
+  the entity's own icon), reorder or delete it.
 
 With one top-level menu, it is the panel's home screen. With several, the home
 screen ("Home") shows a tile for each. Choose **Save** to apply; the panel
@@ -136,12 +141,12 @@ updates immediately.
 | Dashboard | Panel |
 |---|---|
 | The dashboard | Home menu titled with the dashboard title, one tile per view. A dashboard with one view uses that view as home |
-| Each view, in order | A submenu titled with the view title; the view's icon on its tile when the panel has a match |
+| Each view, in order | A submenu titled with the view title, with the view's icon on its tile |
 | View with `visible: false`, or a path starting with `_` | Skipped |
 | Sections views | Cards are read section by section |
 | Vertical/horizontal stack and grid cards | Their cards are read in order |
-| Entities card rows (`entity`, `name`, `icon`) | One tile each |
-| Tile card, Button card with an `entity` | One tile each |
+| Entities card rows (`entity`, `name`, `icon`) | One tile each, with the row's icon |
+| Tile card, Button card with an `entity` | One tile each, with the card's icon |
 | Headings and all other cards | Ignored (turn on **Debug** in Settings to see how many) |
 | More than 48 tiles in a view | The rest are dropped (logged) |
 

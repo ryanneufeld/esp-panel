@@ -60,7 +60,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: esp_panel.esp_panel
-    version: "2.0.1"
+    version: "2.1.0"
 
 logger:
 
@@ -192,9 +192,9 @@ globals:
   - id: scr_up_focus
     type: int
     initial_value: "0"
-  # Per tile: label, value, unit, color, icon, id, act
+  # Per tile: label, value, unit, color, icon, id, act, glyph
   - id: tiles_s
-    type: std::vector<std::array<std::string, 7>>
+    type: std::vector<std::array<std::string, 8>>
   # Per tile: level (-1 = none), go (-1 = none), back (0/1)
   - id: tiles_i
     type: std::vector<std::array<int, 3>>
@@ -283,6 +283,7 @@ script:
                 std::string(t["icon"] | ""),
                 std::string(t["id"] | ""),
                 std::string(t["act"] | ""),
+                std::string(t["glyph"] | ""),
               });
               ti.push_back({
                 t["level"].is<int>() ? std::clamp<int>(t["level"].as<int>(), 0, 100) : -1,
@@ -560,56 +561,23 @@ font:
     id: f_label
     size: 15
     glyphsets: [GF_Latin_Core]
-  # Icon subset. Keep in sync with ICONS in custom_components/esp_panel/const.py
-  # and the icon list in docs/protocol.md.
+  # Every Material Design Icons glyph (about 650 KB of flash at 28 px), so
+  # HA can show the same icons as its dashboards (tiles[].glyph). The URL is
+  # pinned: esphome/mdi-glyphs.yaml and the integration's mdi.json are generated
+  # from this exact font by tools/gen_mdi.py.
   - file: &mdi
       type: web
-      url: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+      url: https://github.com/Templarian/MaterialDesign-Webfont/raw/v7.4.47/fonts/materialdesignicons-webfont.ttf
     id: f_icon
     size: ${ep_icon_size}
-    glyphs: &icon_glyphs
-      - "\U000F0335" # bulb      mdi-lightbulb
-      - "\U000F081A" # door      mdi-door
-      - "\U000F06D9" # garage    mdi-garage
-      - "\U000F05AE" # window    mdi-window-closed
-      - "\U000F033E" # lock      mdi-lock
-      - "\U000F0FC6" # unlock    mdi-lock-open-variant
-      - "\U000F050F" # temp      mdi-thermometer
-      - "\U000F058E" # humidity  mdi-water-percent
-      - "\U000F0210" # fan       mdi-fan
-      - "\U000F0425" # power     mdi-power
-      - "\U000F06A5" # plug      mdi-power-plug
-      - "\U000F0241" # flash     mdi-flash
-      - "\U000F040A" # play      mdi-play
-      - "\U000F03D8" # scene     mdi-palette
-      - "\U000F12A8" # button    mdi-gesture-tap-button
-      - "\U000F00AC" # blinds    mdi-blinds
-      - "\U000F04C3" # speaker   mdi-speaker
-      - "\U000F0502" # tv        mdi-television
-      - "\U000F0D91" # motion    mdi-motion-sensor
-      - "\U000F0004" # person    mdi-account
-      - "\U000F068A" # alarm     mdi-shield-home
-      - "\U000F070D" # vacuum    mdi-robot-vacuum
-      - "\U000F009A" # bell      mdi-bell
-      - "\U000F02FD" # info      mdi-information-outline
-      - "\U000F024B" # folder    mdi-folder
-      - "\U000F004D" # back      mdi-arrow-left
-      - "\U000F02DC" # home      mdi-home
-      - "\U000F04B9" # sofa      mdi-sofa
-      - "\U000F02E3" # bed       mdi-bed
-      - "\U000F0A70" # kitchen   mdi-silverware-fork-knife
-      - "\U000F09A0" # bath      mdi-shower
-      - "\U000F1239" # office    mdi-desk
-      - "\U000F010B" # car       mdi-car
-      - "\U000F024A" # garden    mdi-flower
-      - "\U000F0493" # cog       mdi-cog
-      - "\U000F0142" # (chevron-right, menu tiles and the C hint)
-      - "\U000F0141" # (chevron-left, the A hint)
-      - "\U000F0319" # (lan-disconnect, connection lost)
+    glyphs: !include mdi-glyphs.yaml
   - file: *mdi
     id: f_icon_small
     size: 18
-    glyphs: *icon_glyphs
+    glyphs:
+      - "\U000F0142" # chevron-right: menu tiles and the C hint
+      - "\U000F0141" # chevron-left: the A hint
+      - "\U000F0319" # lan-disconnect: connection lost
 
 display:
   - id: !extend disp
@@ -642,6 +610,18 @@ display:
         if (name == "alert") return Color(${ep_color_alert});
         if (name == "muted") return Color(${ep_color_muted});
         return dflt;
+      };
+      // Hex MDI codepoint ("F0335") -> UTF-8, or "" if it isn't one.
+      auto utf8 = [](const std::string &hex) -> std::string {
+        if (hex.empty()) return "";
+        const uint32_t cp = strtoul(hex.c_str(), nullptr, 16);
+        if (cp < 0xF0000 || cp > 0xFFFFD) return "";
+        std::string out;
+        out += (char) (0xF0 | (cp >> 18));
+        out += (char) (0x80 | ((cp >> 12) & 0x3F));
+        out += (char) (0x80 | ((cp >> 6) & 0x3F));
+        out += (char) (0x80 | (cp & 0x3F));
+        return out;
       };
       auto glyph_for = [](const std::string &icon) -> const char * {
         static const std::pair<const char *, const char *> map[] = {
@@ -752,7 +732,9 @@ display:
         else if (color == "alert") bg = Color(${ep_color_tile_alert});
         it.filled_rectangle(x, y, tw, th, bg);
 
-        const char *g = glyph_for(icon);
+        // tiles[].glyph (an MDI codepoint) wins; `icon` names are the 2.0 fallback.
+        const std::string from_glyph = utf8(s[7]);
+        const char *g = !from_glyph.empty() ? from_glyph.c_str() : glyph_for(icon);
         if (g == nullptr && back) g = "\U000F004D";
         if (g == nullptr && menu) g = "\U000F024B";
         const Color accent = color_for(color, label_c);

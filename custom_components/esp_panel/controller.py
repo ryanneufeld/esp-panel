@@ -24,8 +24,9 @@ from homeassistant.helpers.translation import async_get_translations
 
 from .const import DEFAULT_TILES_PER_SCREEN, DOMAIN, EVENT_PANEL, PROTOCOL_VERSION, PUSH_DEBOUNCE
 from .esphome_link import ESPHOME_DOMAIN, EsphomeLink
+from .icons import BUILTIN_MDI, MDI_BUILTIN, IconResolver, mdi_name
 from .model import BackItem, MenuConfig, MenuItem, NoticeItem, Screen, TileConfig, build_screens
-from .render import Translator, build_payload, render_tile, tile_action
+from .render import Translator, build_payload, render_tile, state_icon, tile_action
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -400,23 +401,41 @@ class PanelController:
         """Render a screen (default: the current one) to a protocol v2 payload."""
         screen = self.screens[self.screen_index if index is None else index]
         translate = await self._async_translator(screen.entity_ids)
+        icons = await IconResolver.async_create(self.hass, screen.entity_ids)
+
+        def fixed(tile: dict[str, Any], icon: str | None, default: str) -> dict[str, Any]:
+            """Menu, Back and notice tiles: an MDI or built-in icon, else `default`."""
+            name = mdi_name(icon) or BUILTIN_MDI[default]
+            tile["icon"] = MDI_BUILTIN.get(name, default)
+            if glyph := icons.glyph(name):
+                tile["glyph"] = glyph
+            return tile
+
         tiles: list[dict[str, Any]] = []
         for item in screen.items:
             if isinstance(item, BackItem):
-                tiles.append({"back": True, "label": "Back", "icon": "back"})
+                tiles.append(fixed({"back": True, "label": "Back"}, None, "back"))
             elif isinstance(item, MenuItem):
-                tiles.append(
-                    {"label": item.menu.title, "icon": item.menu.icon or "folder", "go": item.target}
-                )
+                tiles.append(fixed({"label": item.menu.title, "go": item.target}, item.menu.icon, "folder"))
             elif isinstance(item, NoticeItem):
-                tiles.append({"label": item.text, "color": "muted", "icon": "info"})
+                tiles.append(fixed({"label": item.text, "color": "muted"}, None, "info"))
             elif isinstance(item, TileConfig):
+                state = self.hass.states.get(item.entity_id)
+                if item.icon == "none":
+                    name, builtin = None, "none"
+                else:
+                    name = icons.entity_icon(state, item.entity_id, item.icon)
+                    guess = state_icon(state) if state is not None else None
+                    if name is None and guess:
+                        name = BUILTIN_MDI.get(guess)
+                    builtin = MDI_BUILTIN.get(name or "") or guess
                 tiles.append(
                     render_tile(
-                        self.hass.states.get(item.entity_id),
+                        state,
                         entity_id=item.entity_id,
                         label=item.label,
-                        icon=item.icon,
+                        icon=builtin,
+                        glyph=icons.glyph(name),
                         translate=translate,
                         precision=self._precision(item.entity_id),
                         strip=self._name_prefixes(item.entity_id, screen.menu.title),
