@@ -35,6 +35,10 @@ humidifiers; **Run** for scenes and scripts; **Press** for buttons; **Lock** for
 an unlocked lock (the panel never unlocks). Other tiles only show their state.
 Any button dismisses a message.
 
+Tiles are small, so labels drop the entity's device, area and menu name from
+the front ("Garage Light" in the Garage menu is "Light"), and the footer shows
+the focused tile's full label. Labels you set yourself are used as they are.
+
 For a 3×3 grid, add to your device file:
 
 ```yaml
@@ -66,10 +70,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.0.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.0.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.0.1
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.0.1
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.0.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.0.1
 
 api:
   encryption:

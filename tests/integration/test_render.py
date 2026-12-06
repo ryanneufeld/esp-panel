@@ -10,6 +10,7 @@ from custom_components.esp_panel.render import (
     build_payload,
     format_value,
     render_tile,
+    short_name,
     state_color,
     state_icon,
     state_level,
@@ -119,3 +120,15 @@ def test_payload_limits() -> None:
     payload = build_payload(screen_id=0, count=1, title="Big", tiles=big)
     assert len(payload.encode()) <= 2048
     assert json.loads(payload)["tiles"]
+
+
+def test_short_name() -> None:
+    assert short_name("Garage Light", ["Garage"]) == "Light"
+    assert short_name("garage - door sensor", [None, "Garage"]) == "Door sensor"
+    assert short_name("Garage", ["Garage"]) == "Garage"  # nothing left: keep
+    assert short_name("Garages Shelf", ["Garage"]) == "Garages Shelf"  # not a word prefix
+    # device, then area, then menu
+    assert short_name("Shelly 1 Living Room Lamp", ["Shelly 1", "Living Room", "Lights"]) == "Lamp"
+    s = State("light.k", "on", {"friendly_name": "Kitchen Ceiling"})
+    assert render_tile(s, strip=["Kitchen"])["label"] == "Ceiling"
+    assert render_tile(s, label="Kitchen Ceiling", strip=["Kitchen"])["label"] == "Kitchen Ceiling"

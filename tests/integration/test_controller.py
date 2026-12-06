@@ -93,9 +93,9 @@ async def test_ready_sends_every_screen_current_last(hass: HomeAssistant, fake_p
     assert garage["tiles"][0] == {"back": True, "label": "Back", "icon": "back"}
     assert garage["tiles"][1] == {"label": "Workshop", "icon": "folder", "go": 2}
     assert garage["tiles"][2] == {
-        "label": "Garage light", "value": "On", "color": "warn", "level": 50, "icon": "bulb",
+        "label": "Light", "value": "On", "color": "warn", "level": 50, "icon": "bulb",
         "id": "light.garage", "act": "Toggle",
-    }
+    }  # "Garage light" in the Garage menu
     assert garage["tiles"][3]["label"] == "Door"
     assert garage["tiles"][3]["value"] == "Closed"  # HA translation for door/off
     assert "act" not in garage["tiles"][3]
@@ -211,6 +211,29 @@ async def test_old_firmware_raises_repair_issue(hass: HomeAssistant, fake_panel:
     await _event(hass, type="ready", cache="24", tiles="6", index="")
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
     assert fake_panel.set_page_calls
+
+
+async def test_labels_drop_device_area_and_menu_names(hass: HomeAssistant, fake_panel: FakePanel) -> None:
+    from homeassistant.helpers import area_registry as ar, device_registry as dr
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    other = MockConfigEntry(domain="test")
+    other.add_to_hass(hass)
+    area = ar.async_get(hass).async_create("Workbench")
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={("test", "plug")}, name="Shelly Plug"
+    )
+    dr.async_get(hass).async_update_device(device.id, area_id=area.id)
+    er.async_get(hass).async_get_or_create(
+        "switch", "test", "plug", device_id=device.id, suggested_object_id="plug"
+    )
+    hass.states.async_set("switch.plug", "on", {"friendly_name": "Shelly Plug Workbench Saw"})
+    hass.states.async_set("light.garage_main", "on", {"friendly_name": "Garage Main light"})
+    await setup_panel(hass, fake_panel, {"pages": [{"title": "Garage", "rows": [
+        {"entity": "switch.plug"}, {"entity": "light.garage_main"}, {"entity": "light.garage_main", "label": "Garage Main"},
+    ]}]})
+    labels = [t["label"] for t in _sent(fake_panel)[-1]["tiles"]]
+    assert labels == ["Saw", "Main light", "Garage Main"]
 
 
 async def test_display_precision(hass: HomeAssistant, fake_panel: FakePanel) -> None:

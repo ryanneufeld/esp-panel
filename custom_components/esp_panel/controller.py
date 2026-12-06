@@ -11,7 +11,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
@@ -371,6 +376,24 @@ class PanelController:
             return int(p)
         return None
 
+    def _name_prefixes(self, entity_id: str, menu_title: str) -> list[str | None]:
+        """Names to drop from the front of an entity's name: its device, its
+        area and the menu it is on. Tiles are small; "Garage Light" in the
+        Garage menu is just "Light"."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        device = (
+            dr.async_get(self.hass).async_get(entry.device_id)
+            if entry is not None and entry.device_id
+            else None
+        )
+        area_id = (entry.area_id if entry else None) or (device.area_id if device else None)
+        area = ar.async_get(self.hass).async_get_area(area_id) if area_id else None
+        return [
+            (device.name_by_user or device.name) if device else None,
+            area.name if area else None,
+            menu_title,
+        ]
+
     async def async_render(
         self, index: int | None = None, *, show: bool = False, reset: bool = False
     ) -> str:
@@ -396,6 +419,7 @@ class PanelController:
                         icon=item.icon,
                         translate=translate,
                         precision=self._precision(item.entity_id),
+                        strip=self._name_prefixes(item.entity_id, screen.menu.title),
                     )
                 )
         extra: dict[str, Any] = {}

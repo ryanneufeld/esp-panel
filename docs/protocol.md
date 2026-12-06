@@ -65,7 +65,7 @@ One screen:
 | `prev`, `next` | int | Screens A/C page to at the edges. Default `-1` = none |
 | `up`, `up_focus` | int | Where Back / hold B go, and which tile gets the focus there. `up: -1` on the root |
 | `tiles[]` | array | Up to `tiles` per screen (from `ready`); extra tiles are dropped |
-| `tiles[].label` | string | Shortened to the tile width |
+| `tiles[].label` | string | Shortened to the tile width; shown in full in the footer while focused |
 | `tiles[].value`, `unit` | string? | Pre-formatted by HA. Unit appended (no space for `%` and `°…`) |
 | `tiles[].color` | `ok` \| `warn` \| `alert` \| `muted` \| null | Value colour; `warn` and `alert` also tint the tile |
 | `tiles[].level` | int 0–100? | Bar along the bottom of the tile |
@@ -161,7 +161,7 @@ map each touch to one target, chosen on press and kept until release:
 | Booted, no API client | "Connecting…" plus a red disconnected icon |
 | API connected, no screen yet | "Waiting for Home Assistant…" |
 | Navigated to a screen that isn't cached | "Loading…" |
-| Screen shown | Title bar, tiles, footer hints (A ‹, B's action, C ›). A red disconnected icon appears in the title bar while the API is down; navigation through cached screens keeps working |
+| Screen shown | Title bar, tiles, footer (‹ and › at the edges; between them B's action and the focused tile's full label). A red disconnected icon appears in the title bar while the API is down; navigation through cached screens keeps working |
 | `show_message` active | The message overlay |
 
 ## Testing from HA Developer tools

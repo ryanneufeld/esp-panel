@@ -43,6 +43,22 @@ def truncate(text: str, limit: int) -> str:
     return text[: limit - 1] + "…"
 
 
+def short_name(name: str, prefixes: Sequence[str | None]) -> str:
+    """Drop leading device, area or menu names: "Garage Light" in the Garage
+    menu becomes "Light". Each prefix is removed once, in order, and only when
+    something is left."""
+    for prefix in prefixes:
+        p = (prefix or "").strip()
+        if not p or len(name) <= len(p) or name[: len(p)].casefold() != p.casefold():
+            continue
+        if name[len(p)].isalnum():  # "Garages" does not start with "Garage"
+            continue
+        rest = name[len(p) :].lstrip(" -:_·|/")
+        if rest:
+            name = rest[0].upper() + rest[1:]
+    return name
+
+
 def _domain(state: State) -> str:
     return state.entity_id.split(".", 1)[0]
 
@@ -202,8 +218,11 @@ def render_tile(
     icon: str | None = None,
     translate: Translator | None = None,
     precision: int | None = None,
+    strip: Sequence[str | None] = (),
 ) -> dict[str, Any]:
     """Build one entity tile. A missing state renders as a muted placeholder.
+
+    Without a `label`, the entity's name is shortened by `strip` (see short_name).
 
     `id` is the entity id; the device sends it back in `press` events. `act`
     (the B hint) is set when pressing the tile does something.
@@ -219,7 +238,7 @@ def render_tile(
         if entity_id:
             tile["id"] = entity_id
         return tile
-    name = label or state.attributes.get("friendly_name") or state.entity_id
+    name = label or short_name(state.attributes.get("friendly_name") or state.entity_id, strip)
     # Scenes and buttons hold a last-used timestamp, not a value worth showing.
     stateless = _domain(state) in ("scene", "button", "input_button")
     tile = {"label": truncate(name, MAX_LABEL_LEN)}

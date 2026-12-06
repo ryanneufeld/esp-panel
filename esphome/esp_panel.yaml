@@ -30,9 +30,6 @@ substitutions:
   ep_tile_cols: "3"
   ep_tile_rows: "2"
   ep_tile_gap: "4"
-  ep_hint_a_x: "68"
-  ep_hint_b_x: "160"
-  ep_hint_c_x: "252"
   ep_icon_size: "28"
   # Palette, as "r, g, b"
   ep_color_ok: "80, 220, 120"
@@ -63,7 +60,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: esp_panel.esp_panel
-    version: "2.0.0"
+    version: "2.0.1"
 
 logger:
 
@@ -789,17 +786,28 @@ display:
         }
 
         if (i == id(focus)) {
+          // Light outline with a dark inner line: visible on every tile colour.
           const Color fc(${ep_color_focus});
-          for (int k = 0; k < 3; k++) it.rectangle(x - 1 + k, y - 1 + k, tw + 2 - 2 * k, th + 2 - 2 * k, fc);
+          for (int k = 0; k < 4; k++) it.rectangle(x - 2 + k, y - 2 + k, tw + 4 - 2 * k, th + 4 - 2 * k, fc);
+          it.rectangle(x + 2, y + 2, tw - 4, th - 4, Color::BLACK);
         }
       }
 
-      // Footer hints over buttons A / B / C
+      // Footer: A / C chevrons at the edges; between them B's action and the
+      // focused tile's full name (tile labels are often cut short).
       const int fy = H - FH / 2;
-      it.print(${ep_hint_a_x}, fy, id(f_icon_small), hint_c, TextAlign::CENTER, "\U000F0141");
-      it.print(${ep_hint_c_x}, fy, id(f_icon_small), hint_c, TextAlign::CENTER, "\U000F0142");
+      it.print(4, fy, id(f_icon_small), hint_c, TextAlign::CENTER_LEFT, "\U000F0141");
+      it.print(W - 4, fy, id(f_icon_small), hint_c, TextAlign::CENTER_RIGHT, "\U000F0142");
       if (!ts.empty()) {
         const int f = id(focus);
-        const char *b = ti[f][2] ? "Back" : ti[f][1] >= 0 ? "Open" : ts[f][6].c_str();
-        it.print(${ep_hint_b_x}, fy, id(f_label), hint_c, TextAlign::CENTER, b);
+        const bool back = ti[f][2] != 0;
+        std::string verb = back ? "Back" : ti[f][1] >= 0 ? "Open" : ts[f][6];
+        std::string name = back ? std::string("") : ts[f][0];
+        const int room = W - 2 * 26;
+        int vw = verb.empty() ? 0 : text_w(verb.c_str(), id(f_label)) + (name.empty() ? 0 : 8);
+        name = fit(name, id(f_label), room - vw);
+        const int nw = name.empty() ? 0 : text_w(name.c_str(), id(f_label));
+        int fx = W / 2 - (vw + nw) / 2;
+        if (!verb.empty()) it.print(fx, fy, id(f_label), hint_c, TextAlign::CENTER_LEFT, verb.c_str());
+        if (!name.empty()) it.print(fx + vw, fy, id(f_label), text, TextAlign::CENTER_LEFT, name.c_str());
       }
