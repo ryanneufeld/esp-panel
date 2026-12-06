@@ -78,10 +78,10 @@ substitutions:
   friendly_name: Garage Panel
 
 packages:
-  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.1.0
-  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.1.0
+  esp_panel: github://ryanneufeld/esp-panel/esphome/esp_panel.yaml@v2.1.1
+  board: github://ryanneufeld/esp-panel/esphome/boards/m5stack-basic.yaml@v2.1.1
   # BTC standing base (SHT30):
-  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.1.0
+  # btc_base: github://ryanneufeld/esp-panel/esphome/addons/m5stack-btc-base.yaml@v2.1.1
 
 api:
   encryption:
