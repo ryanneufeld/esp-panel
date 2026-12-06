@@ -1,0 +1,72 @@
+name: Installer page
+
+# Browser installer (ESP Web Tools) on GitHub Pages, with the factory image
+# copied into the site: release downloads don't allow cross-origin fetches.
+# Runs on main after each firmware build (the github-pages environment only
+# accepts deployments from main), or by hand.
+on:
+  workflow_run:
+    workflows: [Release firmware]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags, for the version shown on the page
+      - name: Get the factory image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          mkdir dist
+          if [ -n "$RUN_ID" ]; then
+            gh run download "$RUN_ID" -n firmware -D dist
+          else
+            gh release download --pattern '*.factory.bin' -D dist
+          fi
+          ls -l dist
+      - name: Build site
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          case "$TAG" in v*) VERSION="$TAG" ;; *) VERSION="$(git describe --tags --always)" ;; esac
+          mkdir _site
+          cp web/index.html docs/images/icon.svg docs/images/menu.png docs/images/submenu.png _site/
+          cp dist/esp-panel-m5stack-basic.factory.bin _site/
+          cat > _site/manifest.json <<JSON
+          {
+            "name": "ESP Panel (M5Stack Basic)",
+            "version": "${VERSION#v}",
+            "home_assistant_domain": "esphome",
+            "new_install_prompt_erase": true,
+            "builds": [
+              {
+                "chipFamily": "ESP32",
+                "parts": [{ "path": "esp-panel-m5stack-basic.factory.bin", "offset": 0 }]
+              }
+            ]
+          }
+          JSON
+          ls -l _site && cat _site/manifest.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - id: deploy
+        uses: actions/deploy-pages@v4
